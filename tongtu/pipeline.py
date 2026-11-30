@@ -8,7 +8,7 @@ from . import notes
 from .artifacts.common import Manifest, NoteSession
 from .artifacts.fetch import FetchManifest, FetchRoute
 from .manifests import load_manifest
-from .workdir import Workdir, raw_log_path
+from .workdir import Workdir, archive_log
 
 STAGES: tuple[str, ...] = ("fetch", "reconstruct", "precompile", "mask", "translate", "compile")
 
@@ -46,37 +46,36 @@ STAGE_REMOVES: dict[str, tuple[Callable[[Workdir], Path | None], ...]] = {
         lambda w: w.sandbox("reconstruct"),
         lambda w: w.sandbox("reconstruct_formula"),
         lambda w: w.sandbox("reconstruct_table"),
-        lambda w: w.reconstruct_formula_log,
-        lambda w: raw_log_path(w.reconstruct_formula_log),
-        lambda w: w.reconstruct_table_log,
-        lambda w: raw_log_path(w.reconstruct_table_log),
-        lambda w: w.reconstruct_fix_log,
-        lambda w: raw_log_path(w.reconstruct_fix_log),
         lambda w: w.src if _rebuilt(w) else None,
     ),
     "precompile": (
         lambda w: w.sandbox("tex"),
         lambda w: w.precompile_tex,
         lambda w: w.precompile_pdf,
-        lambda w: w.precompile_fix_log,
-        lambda w: raw_log_path(w.precompile_fix_log),
     ),
     "mask": (lambda w: w.masked, lambda w: w.blocks),
     "translate": (
         lambda w: w.sandbox("translate"),
         lambda w: w.translated,
         lambda w: w.paper_glossary,
-        lambda w: w.translate_log,
-        lambda w: raw_log_path(w.translate_log),
     ),
     "compile": (
         lambda w: w.zh_tex,
         lambda w: w.zh_pdf,
         lambda w: w.zh_anchors,
         lambda w: w.zh_synctex,
-        lambda w: w.compile_fix_log,
-        lambda w: raw_log_path(w.compile_fix_log),
     ),
+}
+
+STAGE_LOGS: dict[str, tuple[Callable[[Workdir], Path], ...]] = {
+    "reconstruct": (
+        lambda w: w.reconstruct_formula_log,
+        lambda w: w.reconstruct_table_log,
+        lambda w: w.reconstruct_fix_log,
+    ),
+    "precompile": (lambda w: w.precompile_fix_log,),
+    "translate": (lambda w: w.translate_log,),
+    "compile": (lambda w: w.compile_fix_log,),
 }
 
 STAGE_SESSIONS: dict[str, tuple[NoteSession, ...]] = {
@@ -118,6 +117,8 @@ def downstream(stage: str) -> tuple[str, ...]:
 def clean(workdir: Workdir, stage: str) -> None:
     for entry in STAGE_REMOVES[stage]:
         _remove(entry(workdir))
+    for log in STAGE_LOGS.get(stage, ()):
+        archive_log(log(workdir))
     for session in STAGE_SESSIONS.get(stage, ()):
         notes.remove(workdir.notes, session)
     _remove(workdir.manifest_path(stage))

@@ -45,6 +45,10 @@ FONTENCODING_RE = re.compile(
     r"\\fontencoding\s*\{\s*([^{}\s]*)\s*\}(?:[ \t]*\n?[ \t]*(\\selectfont)(?![A-Za-z@])[ \t]*)?"
 )
 
+GRAPHICS_OPTIONS_RE = re.compile(r"\*?\s*\[([^\]]*)\]")
+
+PX_LENGTH_RE = re.compile(r"(?<![A-Za-z])(\d*\.?\d+)[ \t]*px(?![A-Za-z])")
+
 CJK_ENV_RE = re.compile(r"\\begin\s*\{CJK\*?\}(?:\s*\{[^}]*\}){2}|\\end\s*\{CJK\*?\}|\\CJKfamily\s*\{[^}]*\}")
 
 
@@ -59,6 +63,7 @@ class Edit:
 
 def adapt(text: str, warnings: list[str]) -> str:
     text = _strip_legacy_cyrillic(text, warnings)
+    text = _px_to_bp(text, warnings)
     try:
         edits = _preamble_edits(text, _preamble_end(text))
     except MaskError as error:
@@ -101,6 +106,32 @@ def _strip_legacy_cyrillic(text: str, warnings: list[str]) -> str:
         f"removed {stripped} switches to legacy Cyrillic font encodings (\\fontencoding{{T2A}} and the like); "
         "xelatex finds Cyrillic glyphs in the TU-encoded fonts"
     )
+    return "".join(pieces) + text[kept_from:]
+
+
+def _px_to_bp(text: str, warnings: list[str]) -> str:
+    pieces: list[str] = []
+    kept_from = 0
+    position = 0
+    while (match := TOKEN_RE.search(text, position)) is not None:
+        position = match.end()
+        if match.group() == "%":
+            position = _line_end(text, position)
+            continue
+        if match.group(1) != "includegraphics":
+            continue
+        options = GRAPHICS_OPTIONS_RE.match(text, position)
+        if options is None:
+            continue
+        rewritten = PX_LENGTH_RE.sub(r"\1bp", options.group(1))
+        position = options.end()
+        if rewritten == options.group(1):
+            continue
+        pieces.append(text[kept_from : options.start(1)] + rewritten)
+        kept_from = options.end(1)
+        warnings.append(
+            f"changed the px unit to bp in the options of \\includegraphics at line {_line_number(text, match.start())}"
+        )
     return "".join(pieces) + text[kept_from:]
 
 

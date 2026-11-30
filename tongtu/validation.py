@@ -248,6 +248,10 @@ CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 ENGLISH_WORD_RE = re.compile(r"(?<![A-Za-z])[a-z][A-Za-z]{2,}")
 
+PATH_RE = re.compile(r"[^\s{}]*/[^\s{}]*")
+
+WHITESPACE_RE = re.compile(r"\s+")
+
 INLINE_MATH_RE = re.compile(r"(?<!\\)\$(?:\\.|[^$\\])*\$")
 
 COMMAND_NAME_RE = re.compile(r"\\[A-Za-z@]+")
@@ -476,8 +480,9 @@ def _paragraph_problems(
         return problems
     source_text = searchable(source)
     translation_text = searchable(translation)
+    compact_translation = WHITESPACE_RE.sub("", translation_text)
     for word, term_translation in terms.items():
-        if hits(word, source_text) and term_translation not in translation_text:
+        if hits(word, source_text) and WHITESPACE_RE.sub("", term_translation) not in compact_translation:
             problems.append(
                 Problem(
                     Category.GLOSSARY, f"{where}: the source has {word!r}, the translation lacks {term_translation!r}"
@@ -516,6 +521,7 @@ def _needs_translation(paragraph: str) -> bool:
 def _english_words(paragraph: str) -> int:
     stripped = TOKEN_RE.sub("", _without_definitions(paragraph))
     stripped = INLINE_MATH_RE.sub("", stripped)
+    stripped = PATH_RE.sub("", stripped)
     stripped = NON_TEXT_COMMAND_RE.sub("", stripped)
     stripped = CONTROL_SEQUENCE_NAME_RE.sub("", stripped)
     return len(ENGLISH_WORD_RE.findall(stripped))

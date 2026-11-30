@@ -479,3 +479,57 @@ def test_arxiv_2607_24653_inputs_in_command_arguments_compile_unexpanded(
         assert (workdir.src / name).read_text() == content
     text = "".join(page.extract_text() for page in PdfReader(workdir.precompile_pdf).pages)
     assert "Closing paragraph." in text
+
+
+SOUL_PAPER = (
+    "\\documentclass{article}\n\\usepackage{xcolor}\n\\usepackage{soul}\n\\sethlcolor{yellow}\n"
+    "\\begin{document}\n"
+    "\\hl{高亮的中文段落需要跨行排版，" + "这一句重复几次以便越过行尾，" * 6 + "最后结束。}\n\n"
+    "\\ul{带下划线的中文} 与 \\st{带删除线的中文}，以及 \\hl{English highlight}。\n"
+    "\\end{document}\n"
+)
+
+
+def test_soul_commands_compile_around_chinese_text(tmp_path: Path) -> None:
+    injected = precompile._inject_cjk(SOUL_PAPER.encode("utf-8"), [], FontsConfig())
+    (tmp_path / "main.tex").write_bytes(injected)
+    completed = xelatex_main(tmp_path)
+    assert completed.returncode == 0, completed.stdout[-2000:]
+    log = (tmp_path / "main.log").read_text(encoding="utf-8", errors="replace")
+    assert "Reconstruction failed" not in log
+    assert "xeCJKfntef.sty" in log
+    text = "".join(page.extract_text() for page in PdfReader(tmp_path / "main.pdf").pages)
+    assert "带下划线的中文" in text
+    assert "带删除线的中文" in text
+
+
+LIGATURES_CLASS = (
+    "\\NeedsTeXFormat{LaTeX2e}\n\\ProvidesClass{ligatures}\n\\LoadClass{article}\n"
+    "\\RequirePackage{microtype}\n\\DisableLigatures[f]{encoding = *, family = tt*}\n"
+)
+
+
+def test_disable_ligatures_in_a_class_compiles(tmp_path: Path) -> None:
+    (tmp_path / "ligatures.cls").write_text(LIGATURES_CLASS, encoding="utf-8")
+    paper = "\\documentclass{ligatures}\n\\begin{document}\n中文正文 office\n\\end{document}\n"
+    injected = precompile._inject_cjk(paper.encode("utf-8"), [], FontsConfig())
+    (tmp_path / "main.tex").write_bytes(injected)
+    completed = xelatex_main(tmp_path)
+    assert completed.returncode == 0, completed.stdout[-2000:]
+    assert (tmp_path / "main.pdf").stat().st_size > 0
+
+
+def test_px_lengths_in_includegraphics_compile(tmp_path: Path) -> None:
+    if subprocess.run(["kpsewhich", "example-image.pdf"], capture_output=True, check=False).returncode != 0:
+        pytest.skip("example-image.pdf not installed")
+    paper = (
+        "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n中文正文\n"
+        "\\includegraphics[trim={5px 0 0 0},clip,width=40px]{example-image}\n\\end{document}\n"
+    )
+    warnings: list[str] = []
+    injected = precompile._inject_cjk(paper.encode("utf-8"), warnings, FontsConfig())
+    assert b"trim={5bp 0 0 0},clip,width=40bp" in injected
+    (tmp_path / "main.tex").write_bytes(injected)
+    completed = xelatex_main(tmp_path)
+    assert completed.returncode == 0, completed.stdout[-2000:]
+    assert "Illegal unit of measure" not in completed.stdout

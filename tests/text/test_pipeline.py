@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -170,6 +172,38 @@ def test_clean_removes_only_the_notes_of_its_own_session(tmp_path: Path, stage: 
     assert noted_sessions(workdir) == kept
     for relative in (*OUTPUT_FILES[stage], *SIDE_FILES[stage]):
         assert not (workdir.path / relative).exists()
+
+
+SESSION_LOGS: dict[str, tuple[str, ...]] = {
+    "reconstruct": ("reconstruct-formula", "reconstruct-table", "reconstruct-fix"),
+    "precompile": ("precompile-fix",),
+    "translate": ("translate",),
+    "compile": ("compile-fix",),
+}
+
+LOG_MODIFIED = datetime(2026, 11, 30, 3, 1, 54, tzinfo=UTC).timestamp()
+
+
+@pytest.mark.parametrize("stage", sorted(SESSION_LOGS))
+def test_clean_keeps_the_session_logs_under_timestamped_names(tmp_path: Path, stage: str) -> None:
+    workdir = write_outputs(tmp_path, *STAGES)
+    for path in workdir.logs.iterdir():
+        os.utime(path, (LOG_MODIFIED, LOG_MODIFIED))
+    others = sorted(path.name for path in workdir.logs.iterdir() if path.name.split(".")[0] not in SESSION_LOGS[stage])
+    clean(workdir, stage)
+    archived = [
+        f"{name}.20261130T030154Z{suffix}" for name in SESSION_LOGS[stage] for suffix in (".jsonl", ".raw.jsonl")
+    ]
+    assert sorted(path.name for path in workdir.logs.iterdir()) == sorted([*others, *archived])
+    for name in archived:
+        assert (workdir.logs / name).read_text(encoding="utf-8") == stage
+
+
+def test_clean_of_a_stage_without_sessions_keeps_every_log(tmp_path: Path) -> None:
+    workdir = write_outputs(tmp_path, *STAGES)
+    before = sorted(path.name for path in workdir.logs.iterdir())
+    clean(workdir, "mask")
+    assert sorted(path.name for path in workdir.logs.iterdir()) == before
 
 
 def test_clean_from_fetch_removes_all_outputs(tmp_path: Path) -> None:

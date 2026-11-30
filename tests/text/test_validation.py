@@ -482,6 +482,26 @@ def test_a_paragraph_of_only_a_reference_command_is_not_untranslated(paragraph: 
     assert report.paragraphs_total == 3
 
 
+@pytest.mark.parametrize(
+    "paragraph",
+    [
+        "\\verbpromptboxfile{assets/inference_prompt_count_snippet.txt}",
+        "\\lstinputlisting[language=Python]{code/training/large_model_parallel_loader.py}",
+    ],
+)
+def test_a_paragraph_of_only_a_file_path_argument_is_not_untranslated(paragraph: str) -> None:
+    report = validation.check(f"{paragraph}\n\n{EN}", f"{paragraph}\n\n{ZH}")
+    assert report.ok
+    assert report.paragraphs_total == 3
+
+
+def test_english_next_to_a_file_path_is_still_untranslated() -> None:
+    paragraph = "See assets/prompt.txt for the prompt that we give to every model in this study."
+    report = validation.check(f"{paragraph}\n\n{EN}", f"{paragraph}\n\n{ZH}")
+    assert categories(report) == [validation.Category.UNTRANSLATED]
+    assert (report.paragraphs_total, report.paragraphs_translated) == (4, 3)
+
+
 def test_heading_words_do_not_count_as_untranslated_text() -> None:
     heading = "\\section{Training and evaluation of the large models in this work}"
     report = validation.check(f"{heading}\n\nWe use it.\n", f"{heading}\n\n我们使用它。\n")
@@ -564,6 +584,22 @@ def test_a_term_must_appear_in_its_translation() -> None:
     assert categories(report) == [validation.Category.GLOSSARY]
     assert "'large language model'" in report.problems[0].message
     assert "line 1 of the translation" in report.problems[0].message
+
+
+def test_a_term_split_across_lines_still_counts() -> None:
+    terms = {"large language model": "大语言模型"}
+    split = ZH.replace("近年来，大语言模型快速迭代", "近年来，大语言\n模型快速迭代")
+    assert validation.check(EN, split, terms).ok
+    spaced = ZH.replace("近年来，大语言模型快速迭代", "近年来，大语言 \t模型快速迭代")
+    assert validation.check(EN, spaced, terms).ok
+
+
+def test_a_term_missing_from_a_split_line_is_still_reported() -> None:
+    terms = {"large language model": "大语言模型"}
+    split = ZH.replace("近年来，大语言模型快速迭代", "近年来，大\n模型快速迭代")
+    report = validation.check(EN, split, terms)
+    assert categories(report) == [validation.Category.GLOSSARY]
+    assert "'large language model'" in report.problems[0].message
 
 
 def test_glossary_ignores_reference_arguments_headings_and_formulas() -> None:

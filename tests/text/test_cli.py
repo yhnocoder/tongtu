@@ -49,6 +49,7 @@ from tongtu.model.config import (
     load_config,
     write_config,
 )
+from tongtu.model.work import AGENTRUN_MANUAL_INSTALL
 from tongtu.pipeline import STAGES
 
 from .test_arxiv import ERROR_FEED, LATEST_FEED, OLD_STYLE_FEED, VERSIONED_FEED
@@ -88,8 +89,14 @@ VERSION_2022 = "XeTeX 3.141592653-2.6-0.999994 (TeX Live 2022)\nkpathsea version
 VERSION_WITHOUT_YEAR = "XeTeX 3.141592653-2.6-0.999996 (MiKTeX 24.1)\n"
 
 
+AGENTRUN_VERSION_OUTPUT = "agentrun 1.1.0\n"
+
+
 def fake_xelatex_version(
-    monkeypatch: pytest.MonkeyPatch, output: str, failing: dict[str, str] | None = None
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+    failing: dict[str, str] | None = None,
+    agentrun_version: tuple[int, str] = (0, AGENTRUN_VERSION_OUTPUT),
 ) -> list[list[str]]:
     calls: list[list[str]] = []
 
@@ -97,6 +104,8 @@ def fake_xelatex_version(
         calls.append(command)
         if command == [cli.XELATEX, "--version"]:
             return subprocess.CompletedProcess(command, 0, output, "")
+        if command[1:] == ["--version"]:
+            return subprocess.CompletedProcess(command, agentrun_version[0], agentrun_version[1], "")
         runtime = command[2]
         checks = [
             {"runtime": runtime, "check": "executable", "status": "ok", "detail": f"/usr/bin/{runtime}"},
@@ -161,7 +170,7 @@ def test_doctor_with_unreadable_config_exits_not_configured(tmp_path: Path, monk
     assert "-fastnotchecked:config.tomlisunreadable" in output
     assert "toolchainandfontscomplete;config.tomlnotusable" in output
     assert "fetch,precompileandmaskstillcan" in output
-    assert calls == [[cli.XELATEX, "--version"]]
+    assert calls == [[cli.XELATEX, "--version"], ["/usr/bin/agentrun", "--version"]]
 
 
 def test_doctor_reports_an_old_roles_config_as_not_configured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -175,7 +184,7 @@ def test_doctor_reports_an_old_roles_config_as_not_configured(tmp_path: Path, mo
     output = squeeze(result.stdout)
     assert "✗config.toml" in output
     assert "roles" in output
-    assert calls == [[cli.XELATEX, "--version"]]
+    assert calls == [[cli.XELATEX, "--version"], ["/usr/bin/agentrun", "--version"]]
 
 
 def test_doctor_missing_fonts_exits_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -352,6 +361,42 @@ def test_doctor_reports_agentrun_missing_from_path(tmp_path: Path, monkeypatch: 
     assert "toolchainandfontscomplete" in output
 
 
+def test_doctor_accepts_the_required_agentrun_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    written_config(tmp_path, monkeypatch)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    calls = fake_xelatex_version(monkeypatch, VERSION_2026)
+    result = runner.invoke(app, ["doctor"])
+    assert result.exit_code == 0
+    assert "agentrun✓agentrun/usr/bin/agentrunmodes" in squeeze(result.stdout)
+    assert calls.count(["/usr/bin/agentrun", "--version"]) == 1
+
+
+def test_doctor_rejects_an_older_agentrun(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    written_config(tmp_path, monkeypatch)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    fake_xelatex_version(monkeypatch, VERSION_2026, agentrun_version=(0, "agentrun 1.0.1\n"))
+    result = runner.invoke(app, ["doctor"])
+    assert result.exit_code == cli.EXIT_NOT_CONFIGURED
+    output = squeeze(result.stdout)
+    assert (
+        "✗agentrun/usr/bin/agentrunagentrun1.0.1isolderthantherequired1.1.0;updateit:" + AGENTRUN_MANUAL_INSTALL
+    ) in output
+    assert "agentrunnotusable" in output
+
+
+@pytest.mark.parametrize(("returncode", "stdout"), [(0, "agentrun\n"), (2, "")])
+def test_doctor_rejects_an_agentrun_version_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str
+) -> None:
+    written_config(tmp_path, monkeypatch)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    fake_xelatex_version(monkeypatch, VERSION_2026, agentrun_version=(returncode, stdout))
+    result = runner.invoke(app, ["doctor"])
+    assert result.exit_code == cli.EXIT_NOT_CONFIGURED
+    output = squeeze(result.stdout)
+    assert f"✗agentrun/usr/bin/agentrunnoversionintheoutputof/usr/bin/agentrun--version(exitcode{returncode})" in output
+
+
 def test_doctor_reports_agentrun_output_that_is_not_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config_path(tmp_path, monkeypatch).write_text(SHARED_TABLE.replace("claude-code/m1", "pi"), encoding="utf-8")
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
@@ -359,6 +404,8 @@ def test_doctor_reports_agentrun_output_that_is_not_json(tmp_path: Path, monkeyp
     def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if command == [cli.XELATEX, "--version"]:
             return subprocess.CompletedProcess(command, 0, VERSION_2026, "")
+        if command[1:] == ["--version"]:
+            return subprocess.CompletedProcess(command, 0, AGENTRUN_VERSION_OUTPUT, "")
         return subprocess.CompletedProcess(command, 2, "", "agentrun: unexpected argument\n")
 
     monkeypatch.setattr(cli.subprocess, "run", run)
@@ -374,6 +421,8 @@ def test_doctor_reports_agentrun_json_that_is_not_a_check_list(tmp_path: Path, m
     def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if command == [cli.XELATEX, "--version"]:
             return subprocess.CompletedProcess(command, 0, VERSION_2026, "")
+        if command[1:] == ["--version"]:
+            return subprocess.CompletedProcess(command, 0, AGENTRUN_VERSION_OUTPUT, "")
         return subprocess.CompletedProcess(command, 0, '[{"runtime": "pi"}]', "")
 
     monkeypatch.setattr(cli.subprocess, "run", run)

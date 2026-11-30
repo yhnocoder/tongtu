@@ -155,8 +155,8 @@ RUN npm install -g --no-fund --no-audit \
 
 # agentrun 启动三个 agent CLI（tongtu/model/work.py）。release 只有单文件、没有校验和清单，校验和在这里固定。
 # 默认 docker 容器起不来 bwrap，容器本身就是隔离边界，所以关掉 agentrun 的沙箱；codex 随之用 danger-full-access
-ARG AGENTRUN_VERSION=1.0.1
-ARG AGENTRUN_SHA256=d794dbe708bcbde2793082e9f72aa284b1c29f65c1a3f5ae27b933491dfdc3d9
+ARG AGENTRUN_VERSION=1.1.0
+ARG AGENTRUN_SHA256=c593885a4a8dc84cda1b1df251f939e47d56c695065c6cd0ec5116e3f972372b
 RUN curl -fL --retry 3 -o /usr/local/bin/agentrun \
       "https://github.com/yhnocoder/agentrun/releases/download/v${AGENTRUN_VERSION}/agentrun-${AGENTRUN_VERSION}-linux-x86_64" \
     && echo "${AGENTRUN_SHA256}  /usr/local/bin/agentrun" | sha256sum -c - \
