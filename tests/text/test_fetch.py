@@ -36,6 +36,13 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TONGTU_HOME", str(tmp_path / "home"))
 
 
+@pytest.fixture(autouse=True)
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    recorded: list[float] = []
+    monkeypatch.setattr(arxiv.time, "sleep", recorded.append)
+    return recorded
+
+
 def make_workdir(tmp_path: Path) -> Workdir:
     return Workdir(tmp_path / "1412.6980v8")
 
@@ -225,7 +232,7 @@ def test_failed_pdf_download_is_download_failed(tmp_path: Path, monkeypatch: pyt
     manifest = fetch.run(PAPER, workdir)
     assert manifest.status is FetchStatus.DOWNLOAD_FAILED
     assert manifest.route == "pdf"
-    assert "PDF download failed" in manifest.message
+    assert "PDF download failed after 4 retries" in manifest.message
     assert not workdir.original_pdf.exists()
     assert list(workdir.src.iterdir()) == []
 
@@ -295,15 +302,21 @@ def test_remote_download_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     manifest = fetch.run(PAPER, workdir)
     assert manifest.status is FetchStatus.DOWNLOAD_FAILED
     assert "ConnectError" in manifest.message
+    assert "after 4 retries" in manifest.message
     assert list(workdir.src.iterdir()) == []
     assert not (workdir.build / "e-print.bin").exists()
     assert read_meta(workdir).version == 8
 
 
-def test_remote_http_error_status(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    wire_network(monkeypatch, respond(VERSIONED_FEED.encode()), respond(b"not found", 404))
+def test_remote_http_error_status_is_not_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, waits: list[float]
+) -> None:
+    urls = wire_network(monkeypatch, respond(VERSIONED_FEED.encode()), respond(b"not found", 404))
     manifest = fetch.run(PAPER, make_workdir(tmp_path))
     assert manifest.status is FetchStatus.DOWNLOAD_FAILED
+    assert manifest.message.startswith("source download failed: HTTPStatusError")
+    assert urls == [API_URL, EPRINT_URL]
+    assert waits == []
 
 
 def test_remote_paper_without_a_version_is_a_program_error(tmp_path: Path) -> None:
@@ -436,3 +449,39 @@ def test_rerun_replaces_previous_src(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert manifest.tex_files == ["new.tex"]
     assert not (workdir.src / "old.tex").exists()
     assert read_meta(workdir).version == 8
+
+
+def flaky(
+    *failures: Callable[[str], httpx.Response], then: Callable[[str], httpx.Response]
+) -> Callable[[str], httpx.Response]:
+    pending = iter(failures)
+    return lambda url: next(pending, then)(url)
+
+
+def disconnect(url: str) -> httpx.Response:
+    raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+
+
+def test_download_retries_after_a_disconnect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, waits: list[float]
+) -> None:
+    payload = tar_payload({"main.tex": BIG_TEX})
+    urls = wire_network(monkeypatch, respond(VERSIONED_FEED.encode()), flaky(disconnect, then=respond(payload)))
+    workdir = make_workdir(tmp_path)
+    manifest = fetch.run(PAPER, workdir)
+    assert manifest.status is FetchStatus.OK
+    assert urls == [API_URL, EPRINT_URL, EPRINT_URL]
+    assert len(waits) == 1
+    assert workdir.eprint.read_bytes() == payload
+
+
+def test_download_retries_after_a_rate_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, waits: list[float]
+) -> None:
+    payload = tar_payload({"main.tex": BIG_TEX})
+    limited = respond(b"slow down", 429)
+    urls = wire_network(monkeypatch, respond(VERSIONED_FEED.encode()), flaky(limited, then=respond(payload)))
+    manifest = fetch.run(PAPER, make_workdir(tmp_path))
+    assert manifest.status is FetchStatus.OK
+    assert urls == [API_URL, EPRINT_URL, EPRINT_URL]
+    assert len(waits) == 1

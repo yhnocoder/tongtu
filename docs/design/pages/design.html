@@ -294,13 +294,14 @@ api_key  = ""</code></pre>
       <dt>做什么</dt>
       <dd>
         <ol>
-          <li>向 arXiv API 请求论文信息（<code>https://export.arxiv.org/api/query?id_list=&lt;编号&gt;</code>），得到版本号与论文信息，写出 <code>out/&lt;ID&gt;.meta.json</code>。响应是 429 或 503 时等待后重试，最多重试 <code>ARXIV_RETRIES = 4</code> 次：响应带 <code>Retry-After</code> 头且是非负整数秒时，等这么多秒再加 0 到 <code>ARXIV_RETRY_AFTER_EXTRA_SECONDS = 5</code> 之间的随机秒数；否则取 <code>ARXIV_RETRY_WAIT_SECONDS = (10, 30, 60, 120)</code> 中对应的秒数，乘以 <code>ARXIV_RETRY_JITTER = (0.5, 1.5)</code> 范围内的随机系数。每次等待前在终端提示一行，秒数取整显示。加随机是为了让同时运行的几篇错开重试。arXiv 对频繁请求限流，过一会儿就恢复。其他状态码与网络错误立即报错；重试用完仍是 429 或 503 时报错，消息里写明已重试的次数。</li>
+          <li>向 arXiv API 请求论文信息（<code>https://export.arxiv.org/api/query?id_list=&lt;编号&gt;</code>），得到版本号与论文信息，写出 <code>out/&lt;ID&gt;.meta.json</code>。</li>
           <li>下载这个版本的源码包（<code>https://export.arxiv.org/e-print/&lt;ID&gt;</code>），原始字节写进 <code>build/e-print.bin</code>。</li>
           <li>按文件头判断格式并解包到 <code>src/</code>。格式可以是 tar.gz、tar、gz、单个 tex 或 PDF。tar 里的链接与设备文件不解包。</li>
           <li>判断有没有 TeX 源码。没有 TeX 源码的条件是：下载到的是 PDF（或 gz 解压后是 PDF）；全部 <code>.tex</code> 的字符数少于 1000；源码里有 <code>\includepdf</code> 时少于 5000。没有 TeX 源码时 <code>route</code> 记为 <code>"pdf"</code>，清空 <code>src/</code>，原文 PDF 写到 <code>build/original.pdf</code>：e-print 本身是 PDF 时直接用这份字节，否则下载 <code>https://export.arxiv.org/pdf/&lt;ID&gt;</code>。状态仍是 <code>ok</code>，加一条 warning 写明判定的原因。</li>
           <li><code>PAPER</code> 是本地目录时不联网，把目录内容拷进 <code>src/</code>，不写论文信息。目录里没有 TeX 源码时状态是 <code>empty</code>，<code>message</code> 提示把 PDF 文件作为 <code>PAPER</code>。</li>
           <li><code>PAPER</code> 是本地 PDF 文件时不联网，把文件拷到 <code>build/original.pdf</code>，<code>kind</code> 是 <code>local_pdf</code>，<code>route</code> 是 <code>"pdf"</code>，不写论文信息。</li>
         </ol>
+        <p>向 arXiv 的三种请求（API 查询、源码包下载、PDF 下载）使用同一套重试。响应是 429 或 503，或者请求在传输层失败（连接断开、连接被拒、超时）时，等待后重试，最多重试 <code>ARXIV_RETRIES = 4</code> 次。响应是 429 或 503 且带 <code>Retry-After</code> 头、值是非负整数秒时，等这么多秒再加 0 到 <code>ARXIV_RETRY_AFTER_EXTRA_SECONDS = 5</code> 之间的随机秒数；其他情况取 <code>ARXIV_RETRY_WAIT_SECONDS = (10, 30, 60, 120)</code> 中对应的秒数，乘以 <code>ARXIV_RETRY_JITTER = (0.5, 1.5)</code> 范围内的随机系数。每次等待前在终端提示一行，写明状态码或传输错误的类型，秒数取整显示。加随机是为了让同时运行的几篇错开重试。arXiv 对频繁请求限流，也会偶尔断开连接，过一会儿就恢复。其他状态码立即报错；重试用完仍失败时报错，消息里写明已重试的次数。</p>
         <p>任何非 <code>ok</code> 的状态都把 <code>src/</code> 清空，只保留 <code>build/e-print.bin</code> 供排查。论文信息文件 <code>out/&lt;ID&gt;.meta.json</code> 在 API 请求成功后已经写出，也保留。</p>
       </dd>
       <dt>状态</dt>

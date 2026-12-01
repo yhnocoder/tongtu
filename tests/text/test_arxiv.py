@@ -414,13 +414,38 @@ def test_query_of_an_error_entry_raises(monkeypatch: pytest.MonkeyPatch, status_
         arxiv.query("notanid")
 
 
-def test_query_reports_a_failed_request(monkeypatch: pytest.MonkeyPatch) -> None:
+def wire_errors(
+    monkeypatch: pytest.MonkeyPatch, failures: int, error: type[httpx.TransportError]
+) -> tuple[list[str], list[float]]:
+    urls: list[str] = []
+    waits: list[float] = []
+
     def get(url: str, **kwargs: object) -> httpx.Response:
-        raise httpx.ReadTimeout("timed out")
+        urls.append(url)
+        if len(urls) <= failures:
+            raise error("connection lost")
+        return httpx.Response(200, text=VERSIONED_FEED, request=httpx.Request("GET", url))
 
     monkeypatch.setattr(arxiv.httpx, "get", get)
-    with pytest.raises(arxiv.ArxivError, match="ReadTimeout"):
+    monkeypatch.setattr(arxiv.time, "sleep", waits.append)
+    monkeypatch.setattr(arxiv.random, "uniform", lambda low, high: high)
+    return urls, waits
+
+
+def test_query_retries_after_a_connection_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    urls, waits = wire_errors(monkeypatch, 1, httpx.ConnectError)
+    meta = arxiv.query("1412.6980", 8)
+    assert (meta.arxiv_id, meta.version) == ("1412.6980", 8)
+    assert len(urls) == 2
+    assert waits == [15]
+
+
+def test_query_reports_a_transport_error_once_the_retries_run_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    urls, waits = wire_errors(monkeypatch, 5, httpx.ReadTimeout)
+    with pytest.raises(arxiv.ArxivError, match="after 4 retries: ReadTimeout"):
         arxiv.query("2106.04426")
+    assert len(urls) == 5
+    assert waits == [15, 45, 90, 180]
 
 
 def test_query_reports_a_response_that_is_not_xml(monkeypatch: pytest.MonkeyPatch) -> None:
