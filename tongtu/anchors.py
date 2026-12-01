@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 
 from .artifacts.compile import AnchorBlock, AnchorKind, AnchorPage, AnchorRect, AnchorsFile
 from .artifacts.mask import BlockCategory, BlockRecord, CaptionRecord
-from .masking import MaskError, Placement, UnmaskOutcome, match_group, skip_optional_arguments
+from .masking import ABSTRACT_COMMANDS, MaskError, Placement, UnmaskOutcome, match_group, skip_optional_arguments
 from .synctex import HBOX, Box, Record, Synctex
 from .validation import BLANK_LINE_RE, BLOCK_ID_PREFIX, TOKEN_RE, read_control_sequence
 
@@ -32,6 +32,12 @@ CAPTION_CLOSER = "}"
 ABSTRACT_OPENER = "\\begin{abstract}"
 
 ABSTRACT_CLOSER = "\\end{abstract}"
+
+ABSTRACT_COMMAND_OPENER_RE = re.compile(
+    r"\\(?:" + "|".join(sorted(ABSTRACT_COMMANDS)) + r")(?:\s*\[[^\[\]]*\])*\s*\{\Z"
+)
+
+ABSTRACT_COMMAND_CLOSER = "}"
 
 MAKETITLE_RE = re.compile(r"\\maketitle(?![A-Za-z])")
 
@@ -279,6 +285,10 @@ def _object_units(
 
 
 def _caption_span(text: str, block_start: int, place: Placement, kind: AnchorKind) -> tuple[int, int]:
+    if kind is AnchorKind.ABSTRACT and text.startswith(ABSTRACT_COMMAND_CLOSER, place.end):
+        command = ABSTRACT_COMMAND_OPENER_RE.search(text, block_start, place.start)
+        if command is not None:
+            return command.start(), place.end + len(ABSTRACT_COMMAND_CLOSER)
     opener, closer = (
         (CAPTION_OPENER, CAPTION_CLOSER) if kind is AnchorKind.CAPTION else (ABSTRACT_OPENER, ABSTRACT_CLOSER)
     )

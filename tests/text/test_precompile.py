@@ -1135,3 +1135,79 @@ def test_argument_inputs_stay_in_the_expansion_with_warnings(tmp_path: Path, mon
         "1 lines still contain \\input{ or \\include{ outside comments and outside command arguments "
         "after expansion; latexpand did not expand those files"
     ]
+
+
+def test_arxiv_2603_26164_inputs_in_an_abstract_argument_are_not_kept(
+    environments_table: Mapping[str, TableEntry],
+) -> None:
+    assert kept("\\abstract{\\input{a}}\n", environments_table) == []
+    assert kept("\\abstract{\n\\input{sections/0_abstract}\n}\n", environments_table) == []
+    assert kept("\\resizebox{1}{!}{\\input{fig}}\n", environments_table) == [("input", "resizebox", "fig")]
+    assert kept("\\abstract{\\resizebox{1}{!}{\\input{fig}}}\n", environments_table) == [("input", "resizebox", "fig")]
+
+
+TOPLEVEL_README = {
+    "sources": [{"usage": "toplevel", "filename": "paper.tex"}, {"usage": "ignore", "filename": "cite.bib"}],
+    "spec_version": 1,
+}
+
+COPIED_TREE = {"paper.tex": PLAIN_PAPER, "hfmtmnyzhjnffgycyhgdqcxszcmqhxjn/paper.tex": PLAIN_PAPER}
+
+
+def test_arxiv_2604_03128_readme_toplevel_picks_the_main_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workdir, _ = run_ok_setup(tmp_path, monkeypatch, {**COPIED_TREE, "00README.json": json.dumps(TOPLEVEL_README)})
+    manifest = precompile.run(workdir, mode="fast")
+    assert manifest.status is PrecompileStatus.OK
+    assert manifest.main_file == "paper.tex"
+    assert not any("00README.json" in line for line in manifest.warnings)
+
+
+def test_copied_tree_without_readme_stays_ambiguous(tmp_path: Path) -> None:
+    manifest = precompile.run(make_workdir(tmp_path, COPIED_TREE), mode="fast")
+    assert manifest.status is PrecompileStatus.MAIN_AMBIGUOUS
+
+
+@pytest.mark.parametrize(
+    "readme",
+    [
+        {"sources": [{"usage": "toplevel", "filename": "style.tex"}]},
+        {"sources": [{"usage": "toplevel", "filename": "missing.tex"}]},
+        {"sources": [{"usage": "toplevel", "filename": "a.tex"}, {"usage": "toplevel", "filename": "b.tex"}]},
+        {"sources": [{"usage": "ignore", "filename": "a.tex"}]},
+    ],
+    ids=["without-documentclass", "missing-file", "two-toplevel", "no-toplevel"],
+)
+def test_unusable_readme_falls_back_without_a_warning(
+    readme: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {"style.tex": "\\section{x}\n", "a.tex": PLAIN_PAPER, "b.tex": PLAIN_PAPER, "main.tex": PLAIN_PAPER}
+    workdir, _ = run_ok_setup(tmp_path, monkeypatch, {**files, "00README.json": json.dumps(readme)})
+    manifest = precompile.run(workdir, mode="fast")
+    assert manifest.status is PrecompileStatus.OK
+    assert manifest.main_file == "main.tex"
+    assert not any("00README.json" in line for line in manifest.warnings)
+
+
+@pytest.mark.parametrize(
+    ("readme", "reason"),
+    [
+        ("{not json", "JSONDecodeError"),
+        (json.dumps([1, 2]), '"sources" is not a list'),
+        (json.dumps({"sources": {"usage": "toplevel"}}), '"sources" is not a list'),
+        (json.dumps({"sources": ["paper.tex"]}), 'an entry of "sources" is not an object'),
+        (json.dumps({"sources": [{"usage": "toplevel", "filename": 3}]}), "is not a string"),
+    ],
+    ids=["invalid-json", "not-an-object", "sources-not-a-list", "entry-not-an-object", "filename-not-a-string"],
+)
+def test_malformed_readme_falls_back_with_a_warning(
+    readme: str, reason: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workdir, _ = run_ok_setup(
+        tmp_path, monkeypatch, {"main.tex": PLAIN_PAPER, "other.tex": PLAIN_PAPER, "00README.json": readme}
+    )
+    manifest = precompile.run(workdir, mode="fast")
+    assert manifest.status is PrecompileStatus.OK
+    assert manifest.main_file == "main.tex"
+    [warning] = [line for line in manifest.warnings if "00README.json" in line]
+    assert warning.startswith("cannot parse 00README.json, picking the main file without it: ")
+    assert reason in warning
