@@ -7,6 +7,8 @@ import pytest
 
 from tongtu.reconstruct import recognition
 
+from ..conftest import record_compile_timeouts
+
 
 def test_transcriptions_are_read_from_rec_json(tmp_path: Path) -> None:
     (tmp_path / "rec.json").write_text('{"e-0001": "a+b", "m-0002": "SKIP"}', encoding="utf-8")
@@ -105,3 +107,12 @@ def test_failure_lines_hide_or_show_the_latex() -> None:
 def test_snippet_compile_failures_name_the_cause(command: list[str], problem: str) -> None:
     result = recognition.compile_snippet("x", command, lambda page: page)
     assert isinstance(result, str) and result.startswith(problem)
+
+
+def test_snippet_compile_uses_the_given_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    timeouts = record_compile_timeouts(monkeypatch)
+    assert recognition.compile_snippet("x", ["xelatex"], lambda page: page) == recognition.COMPILE_FAILED
+    assert recognition.compile_snippet("x", ["xelatex"], lambda page: page, compile_timeout=900) == (
+        recognition.COMPILE_FAILED
+    )
+    assert timeouts == [300, 900]

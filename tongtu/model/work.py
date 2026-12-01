@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO
 
@@ -100,6 +100,7 @@ def work(
     *,
     mode: str,
     log_path: Path,
+    agent_timeout: float | None = None,
     report: Callable[[str], None] | None = None,
     extra_prompt: str = "",
     tongtu_python: bool = False,
@@ -111,6 +112,8 @@ def work(
     target, detail = mode_target(config, mode)
     if target is None:
         return _outcome(started, "", None, StopReason.ERROR, None, detail)
+    if agent_timeout is not None:
+        target = replace(target, timeout_seconds=agent_timeout)
     stop_reason, usage, detail = _launch(target, skill, session_dir, log_path, report, extra_prompt, tongtu_python)
     return _outcome(started, str(target), target.effort, stop_reason, usage, detail)
 

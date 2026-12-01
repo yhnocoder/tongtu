@@ -10,7 +10,7 @@ from . import fonts, model, notes, processes, texlog
 from .artifacts.common import CompileReport, NoteSession, Session, StopReason
 from .manifests import describe_error, timeout_warning
 
-COMPILE_TIMEOUT_SECONDS = 600
+DEFAULT_COMPILE_TIMEOUT_SECONDS = 300
 
 CLEAN_TIMEOUT_SECONDS = 60
 
@@ -62,11 +62,13 @@ def copy_src_tree(src: Path, tree: Path, main_filename: str) -> list[str]:
     return []
 
 
-def attempt_compile(tree: Path, main_filename: str) -> CompileAttempt:
+def attempt_compile(
+    tree: Path, main_filename: str, *, compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS
+) -> CompileAttempt:
     outcome = processes.run_in_process_group(
         [*LATEXMK_COMMAND, main_filename],
         tree,
-        COMPILE_TIMEOUT_SECONDS,
+        compile_timeout,
         env=fonts.environment(fonts.configured(), os.environ),
     )
     log_path = tree / Path(main_filename).with_suffix(".log").name
@@ -101,6 +103,7 @@ def fix(
     *,
     mode: str,
     notes_path: Path,
+    agent_timeout: float | None = None,
     report: Callable[[str], None] | None = None,
     tongtu_python: bool = False,
 ) -> Session:
@@ -110,6 +113,7 @@ def fix(
         tree,
         mode=mode,
         log_path=log_path,
+        agent_timeout=agent_timeout,
         report=report,
         extra_prompt=FIX_PROMPT_FILES.format(main=main_filename, log=log_name),
         tongtu_python=tongtu_python,
@@ -134,13 +138,15 @@ def compile_with_fix(
     *,
     mode: str,
     notes_path: Path,
+    compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS,
+    agent_timeout: float | None = None,
     fix_session: Session | None = None,
 ) -> tuple[CompileAttempt | None, Session | None, str]:
     if fix_session is not None:
         warnings.extend(clean_tree(tree, main_filename))
     report("verifying" if fix_session is not None else "compiling", main_filename)
     try:
-        first = attempt_compile(tree, main_filename)
+        first = attempt_compile(tree, main_filename, compile_timeout=compile_timeout)
     except OSError as error:
         return (
             None,
@@ -149,7 +155,7 @@ def compile_with_fix(
             "distribution; run tongtu doctor to see how to install it.",
         )
     if first.outcome.timed_out:
-        return first, fix_session, timeout_message(first)
+        return first, fix_session, timeout_message(first, compile_timeout)
     if first.passed:
         warnings.extend(missing_character_warnings(first))
         return first, fix_session, ""
@@ -168,12 +174,13 @@ def compile_with_fix(
         warnings,
         mode=mode,
         notes_path=notes_path,
+        agent_timeout=agent_timeout,
         report=lambda action: report("fix session", action),
     )
     warnings.extend(clean_tree(tree, main_filename))
     report("verifying", main_filename)
     try:
-        final = attempt_compile(tree, main_filename)
+        final = attempt_compile(tree, main_filename, compile_timeout=compile_timeout)
     except OSError as error:
         return (
             None,
@@ -181,7 +188,7 @@ def compile_with_fix(
             f"failed to run latexmk for the verify compile ({describe_error(error)}); run tongtu doctor to see how to install it.",
         )
     if final.outcome.timed_out:
-        return final, session, timeout_message(final)
+        return final, session, timeout_message(final, compile_timeout)
     if not final.passed:
         return (
             final,
@@ -205,10 +212,10 @@ def missing_character_warnings(attempt: CompileAttempt) -> list[str]:
     return [f"{count} missing {noun} in the compiled PDF (font has no glyph){detail}{more}"]
 
 
-def timeout_message(attempt: CompileAttempt) -> str:
+def timeout_message(attempt: CompileAttempt, compile_timeout: float) -> str:
     return (
-        f"latexmk hit the {COMPILE_TIMEOUT_SECONDS}s timeout and the process group was terminated; "
-        f"log: {attempt.log_path}"
+        f"latexmk hit the {compile_timeout:g}s timeout and the process group was terminated; "
+        f"log: {attempt.log_path}. Raise the limit with --compile-timeout SECONDS."
     )
 
 

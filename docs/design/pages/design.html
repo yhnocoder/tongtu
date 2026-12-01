@@ -75,8 +75,10 @@
 
 <section id="cli">
   <h2>命令行</h2>
-  <pre><code>tongtu run      PAPER [--mode fast|smart] [--latest] [--from STAGE] [--glossary FILE]... [--workdir DIR] [--dev]
-tongtu stage    STAGE PAPER [--mode fast|smart] [--glossary FILE]... [--workdir DIR] [--dev]
+  <pre><code>tongtu run      PAPER [--mode fast|smart] [--latest] [--from STAGE] [--glossary FILE]... [--workdir DIR]
+                [--compile-timeout SECONDS] [--agent-timeout SECONDS] [--dev]
+tongtu stage    STAGE PAPER [--mode fast|smart] [--glossary FILE]... [--workdir DIR]
+                [--compile-timeout SECONDS] [--agent-timeout SECONDS] [--dev]
 tongtu status   PAPER [--json] [--workdir DIR] [--dev]
 tongtu list     [--json] [--dev]
 tongtu stop     PAPER [--workdir DIR] [--dev]
@@ -92,6 +94,8 @@ tongtu          --version</code></pre>
     <thead><tr><th>选项</th><th>适用命令</th><th>作用</th></tr></thead>
     <tbody>
       <tr><td><code>--mode fast|smart</code></td><td>run、stage</td><td class="wrap">本次运行的 agent 会话用哪个模式，不给时取 <code>config.toml</code> 的 <code>[modes] default</code>。见<a href="#modes">模式与 agent 会话</a>。</td></tr>
+      <tr><td><code>--compile-timeout SECONDS</code></td><td>run、stage</td><td class="wrap">本次运行中每次 TeX 编译的时限，默认 300 秒。覆盖 reconstruct、precompile、compile 的整篇编译，以及 reconstruct 识别校验与核对中的编译。precompile 与 compile 编译超时时，manifest 的 <code>message</code> 末尾提示可以用这个选项上调时限。</td></tr>
+      <tr><td><code>--agent-timeout SECONDS</code></td><td>run、stage</td><td class="wrap">本次运行中每个 agent 会话的时限。给出时替换所有模式的 <code>timeout_seconds</code>，不给时取所用模式的 <code>timeout_seconds</code>。会话超时时记的 warning 提示可以用这个选项上调时限。见<a href="#modes">模式与 agent 会话</a>。</td></tr>
       <tr><td><code>--latest</code></td><td>run</td><td class="wrap">向 arXiv 查询最新版本并使用它。见<a href="#versions">论文编号与版本</a>。</td></tr>
       <tr><td><code>--from STAGE</code></td><td>run</td><td class="wrap">从这个阶段起重跑，先删掉它及其下游的旧产物。</td></tr>
       <tr><td><code>--glossary FILE</code></td><td>run、stage、validate</td><td class="wrap">本次运行追加的术语表，可以给多个，靠后的优先。</td></tr>
@@ -99,6 +103,8 @@ tongtu          --version</code></pre>
       <tr><td><code>--dev</code></td><td>run、stage、status、list、stop、info、config</td><td class="wrap">等于 <code>TONGTU_HOME=~/.tongtu-dev</code>。</td></tr>
     </tbody>
   </table>
+  <p><code>--compile-timeout</code> 与 <code>--agent-timeout</code> 要求大于 0 的秒数，其他值按用法错误退出，退出码 2。两个选项只对本次运行生效，不写进 <code>config.toml</code>、manifest 或运行标记。</p>
+  <p class="why"><b>理由</b>默认时限按普通论文设定，出错时尽早结束；长论文需要更久时由用户在这次运行里上调，不必改配置。</p>
 
   <h3>run</h3>
   <p>每个阶段结束后终端输出一行结果，阶段的 <code>message</code> 与 <code>warnings</code> 各占一行，缩进在结果行下方。阶段运行时显示一行进度，只在终端是 tty 时刷新。translate 的进度行显示耗时和会话当前的动作，例如正在读原文、正在写哪个文件、正在运行检查。</p>
@@ -265,7 +271,7 @@ api_key  = ""
 base_url = "https://api.deepseek.com"
 model    = "deepseek-flash"
 api_key  = ""</code></pre>
-  <p><code>model</code> 的写法是「运行时/模型」，只在第一个 <code>/</code> 处切分。运行时是 agentrun 支持的名字，目前只使用 <code>claude-code</code>。每个模式可以另写 <code>timeout_seconds</code>，不写时为 3600 秒。配置里出现未知字段时，加载配置报错。文件可以不存在，这时使用本节列出的值；文件里没写的字段也取本节的值。文件由 <code>tongtu config</code> 写出和修改。</p>
+  <p><code>model</code> 的写法是「运行时/模型」，只在第一个 <code>/</code> 处切分。运行时是 agentrun 支持的名字，目前只使用 <code>claude-code</code>。每个模式可以另写 <code>timeout_seconds</code>，不写时为 1200 秒；命令行的 <code>--agent-timeout</code> 在一次运行中替换它。配置里出现未知字段时，加载配置报错。文件可以不存在，这时使用本节列出的值；文件里没写的字段也取本节的值。文件由 <code>tongtu config</code> 写出和修改。</p>
   <p><code>[omlx]</code> 是 PDF 输入识别公式截图用的本地 oMLX 服务（OpenAI 兼容接口），见 reconstruct 的<a href="#reconstruct">本地 oMLX 首轮识别</a>。<code>enabled</code> 是布尔值，为 false 时 reconstruct 不访问 oMLX。<code>base_url</code> 的默认值取 oMLX 的默认端口 8000；oMLX 改过端口时要一起改。<code>model</code> 是 Hugging Face 上的模型名。<code>api_key</code> 为空时请求不带 <code>Authorization</code> 头。</p>
   <p><code>[abstract]</code> 是摘要翻译用的聊天接口，见<a href="#abstract-chat">摘要翻译</a>。<code>api_key</code> 为空表示不翻译摘要。</p>
   <p><code>abstract.api_key</code> 与 <code>omlx.api_key</code> 是密钥项。<code>tongtu config</code> 的选单、<code>config list</code>（含 <code>--json</code>）以及 <code>config set</code> 输出的「键 = 新值」里，密钥项不为空时一律显示成固定的掩码 <code>********</code>，不输出原值，因为这些输出会出现在终端与启动器插件里，选单里输入密钥时也不回显；<code>config set &lt;密钥项&gt; &lt;值&gt;</code> 照常写入原值，<code>config set &lt;密钥项&gt; ''</code> 清除它。读入的密钥去掉首尾空白。配置文件的字段校验失败时，错误只写「带点的位置: 说明」，不写字段的值，因为写错的表名或类型会让密钥出现在校验错误里。</p>
@@ -531,7 +537,7 @@ class FloatingLine(BaseModel):
       <dd><p><code>build/precompile.tex</code>、<code>build/precompile.pdf</code>、<code>build/sandbox/tex/</code>、<code>build/manifests/precompile.json</code>；启动过修复会话时另有 <code>logs/precompile-fix.jsonl</code> 与 <code>out/&lt;ID&gt;.notes.json</code> 里的条目。重跑 precompile 时其余产物删掉，旧的修复会话日志按时间改名保留。</p></dd>
       <dt>常量</dt>
       <dd>
-        <p>编译命令是 <code>latexmk -norc -xelatex -interaction=nonstopmode -synctex=1 &lt;主文件&gt;</code>，与 compile 共用，超时 600 秒。latexpand 的超时是 10 秒。</p>
+        <p>编译命令是 <code>latexmk -norc -xelatex -interaction=nonstopmode -synctex=1 &lt;主文件&gt;</code>，与 compile 共用，超时默认 300 秒，可用 <code>--compile-timeout</code> 覆盖。latexpand 的超时是 10 秒。</p>
         <p>编译通过且日志里有缺失字符（<code>missing_characters</code> 大于 0）时，warnings 里追加一条，按出现次数列出缺失的字符，最多列 10 种（<code>MISSING_CHARACTERS_LISTED</code>），其余只写种数。precompile 与 compile 的 warnings 都在终端逐条显示。</p>
         <p class="why"><b>理由</b>中文排版设置在翻译之前加入。宏包与 xeCJK 的冲突在这一步暴露并修好，修复的结果留在编译目录里，compile 直接使用。</p>
         <p class="why"><b>理由</b>主文件在编译目录里不改名。jobname 因此不变，作者随源码上传、按 jobname 命名的文件在两次编译里都能找到。</p>
@@ -723,7 +729,7 @@ dropout 率为 $0.1$。</code></pre></div>
       <dd><p><code>build/translated.tex</code>、<code>out/&lt;ID&gt;.glossary.json</code>、<code>out/&lt;ID&gt;.notes.json</code>、<code>$TONGTU_HOME/glossary.learned.json</code>、<code>build/sandbox/translate/</code>、<code>logs/translate.jsonl</code>、<code>build/manifests/translate.json</code>。重跑 translate 时其余产物删掉，旧的会话日志按时间改名保留。</p></dd>
       <dt>常量</dt>
       <dd>
-        <p>会话时限取模式的 <code>timeout_seconds</code>，默认 3600 秒。未译判定的门槛是 6 个英文单词。保留英文的标记是 <code>% tongtu: keep-english:</code>。</p>
+        <p>会话时限取模式的 <code>timeout_seconds</code>，默认 1200 秒，可用 <code>--agent-timeout</code> 覆盖。未译判定的门槛是 6 个英文单词。保留英文的标记是 <code>% tongtu: keep-english:</code>。</p>
         <p class="why"><b>理由</b>整篇论文在一次会话里翻译，全部译文由这一个会话写出。术语与专名的统一靠同一个上下文：会话先通读全文、定下术语，再逐节写译文，写后面的章节时看得到前面用过的译法。</p>
       </dd>
       <dt>产物类</dt>
@@ -780,7 +786,7 @@ class GlossaryCounts(BaseModel):
       <dd><p><code>out/&lt;ID&gt;.zh.pdf</code>、<code>out/&lt;ID&gt;.zh.anchors.json</code>、<code>build/zh.tex</code>、<code>build/zh.synctex.gz</code>、<code>build/manifests/compile.json</code>；启动过修复会话时另有 <code>logs/compile-fix.jsonl</code> 与 <code>out/&lt;ID&gt;.notes.json</code> 里的条目。重跑 compile 时其余产物删掉，旧的修复会话日志按时间改名保留。</p></dd>
       <dt>常量</dt>
       <dd>
-        <p>页数比的范围是 [0.7, 1.3]，用来发现整章丢失或整章重复。编译超时 600 秒。裁白边时四边各留 12 pt。</p>
+        <p>页数比的范围是 [0.7, 1.3]，用来发现整章丢失或整章重复。编译超时默认 300 秒，可用 <code>--compile-timeout</code> 覆盖。裁白边时四边各留 12 pt。</p>
         <p>编译通过且日志里有缺失字符时，与 precompile 一样在 warnings 里追加一条，按出现次数列出最多 10 种缺失的字符（<code>MISSING_CHARACTERS_LISTED</code>）。</p>
         <p class="why"><b>理由</b>换回 <code>%</code> 时补换行。译文只要求与原文逐段对应，换回的结果不能依赖译文的换行位置：会话把占位符之后的文字写在同一行时，不补换行这半行会被 TeX 当成注释丢掉。<code>%</code> 加换行在 TeX 里吃掉换行和下一行行首的空白，含义与原文相同。</p>
         <p class="why"><b>理由</b>编译由 compile 阶段负责，翻译会话只负责译文。编译失败时才启动修复会话，两类会话的日志分开，便于从修复日志里找出可以写成规则的共性问题。</p>
@@ -864,7 +870,7 @@ class PaperKeptWord(BaseModel):
   <p>模型调用层在 <code>tongtu/model/</code>，只有一个入口：在一个目录里启动一次 agent 会话。它不依赖具体产品，运行时由 agentrun 适配。</p>
   <ol>
     <li>把仓库里的 <code>skill/&lt;名字&gt;/</code> 拷进会话目录的 <code>.skills/&lt;名字&gt;/</code>。skill 有六个：<code>translate</code>、<code>reconstruct_formula</code>、<code>reconstruct_table</code>、<code>reconstruct_fix</code>、<code>precompile_fix</code>、<code>compile_fix</code>。</li>
-    <li>经 agentrun 启动会话：会话目录是工作目录，沙箱开启，带 <code>--no-subagents</code>，模型、强度与时限取自模式。提示词是固定的一句话：读 skill，按它做，只在当前目录里读写。</li>
+    <li>经 agentrun 启动会话：会话目录是工作目录，沙箱开启，带 <code>--no-subagents</code>，模型与强度取自模式，时限取 <code>--agent-timeout</code>，没有给出时取自模式。提示词是固定的一句话：读 skill，按它做，只在当前目录里读写。</li>
     <li>agentrun 输出的事件逐行写进日志，同时解析出当前动作，交给命令行显示在进度行上。启动之前日志 <code>logs/&lt;名字&gt;.jsonl</code> 或原始输出 <code>logs/&lt;名字&gt;.raw.jsonl</code> 已经存在时，两者先改名为 <code>logs/&lt;名字&gt;.&lt;时间&gt;.jsonl</code> 与 <code>logs/&lt;名字&gt;.&lt;时间&gt;.raw.jsonl</code>，例如 <code>translate.20261130T030154Z.jsonl</code>。时间取日志第一行 <code>start</code> 事件的 <code>time</code>，按 UTC 写成 <code>%Y%m%dT%H%M%SZ</code>；第一行读不出时取文件的修改时间。改名后的文件已存在时，在时间后加 <code>-2</code>、<code>-3</code>……。重跑阶段时，<code>stage</code> 与 <code>--from</code> 的清理对本阶段的会话日志也这样改名，不删除。旧日志不自动清理。<p class="why"><b>理由</b>重跑会覆盖或删除上一次会话的日志，失败的原因就查不到了；修复会话的日志还用来发现可以写成规则的共性问题。</p></li>
     <li>返回会话的结束方式。调用方不采用会话自己的结论，总是自己复验结果：translate 重跑校验，reconstruct 的识别会话重跑识别校验、修复会话重新编译并核对，precompile 与 compile 重新编译。</li>
   </ol>

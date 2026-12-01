@@ -12,7 +12,7 @@ from tongtu.reconstruct import recognition, table
 from tongtu.reconstruct.recognition import RECOGNITION_PACKAGES, Verdict
 from tongtu.reconstruct.table import Glyph
 
-from ..conftest import run_skill_check
+from ..conftest import record_compile_timeouts, run_skill_check, write_text_crop
 
 CHAR_WIDTH = 5.0
 
@@ -234,3 +234,14 @@ def test_check_script_with_a_bad_rec_json_fails(tmp_path: Path, rec: str | None,
     result = run_skill_check(tmp_path, "reconstruct_table")
     assert result.returncode == 1
     assert result.stdout.startswith(problem)
+
+
+@pytest.mark.parametrize(("arguments", "timeout"), [((), 300), ((900,), 900)])
+def test_verify_all_compiles_with_the_given_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: tuple[float, ...], timeout: float
+) -> None:
+    write_text_crop(tmp_path, "t1", "a b")
+    timeouts = record_compile_timeouts(monkeypatch)
+    verdicts = table.verify_all(tmp_path, {"t1": "a & b"}, ["t1"], *arguments)
+    assert not verdicts["t1"].passed
+    assert timeouts == [timeout]

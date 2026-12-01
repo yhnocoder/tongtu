@@ -120,6 +120,7 @@ def wire_work(
         *,
         mode: str,
         log_path: Path,
+        agent_timeout: float | None = None,
         report=None,
         extra_prompt: str = "",
         tongtu_python: bool = False,
@@ -713,6 +714,36 @@ def test_first_compile_timeout_skips_the_fix_session(tmp_path: Path, monkeypatch
     assert "timeout" in manifest.message
     assert work_calls == []
     assert manifest.fix_session is None
+
+
+def test_timeouts_reach_latexmk_and_the_fix_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workdir = make_workdir(tmp_path, {"main.tex": PLAIN_PAPER})
+    wire_expand(monkeypatch)
+    wire_latexmk(monkeypatch, [{"returncode": 1, "log": LOG_ERROR}, {"timeout": True}])
+    wire_work(monkeypatch)
+    latexmk_timeouts: list[float | None] = []
+    wired_run = processes.run_in_process_group
+
+    def run(command: list[str], cwd: Path, timeout: float | None, **kwargs: object) -> ProcessOutcome:
+        if command[0] == "latexmk" and "-C" not in command:
+            latexmk_timeouts.append(timeout)
+        return wired_run(command, cwd, timeout, **kwargs)
+
+    agent_timeouts: list[float | None] = []
+    wired_work = tongtu.model.work
+
+    def work(*args: object, agent_timeout: float | None = None, **kwargs: object) -> object:
+        agent_timeouts.append(agent_timeout)
+        return wired_work(*args, agent_timeout=agent_timeout, **kwargs)
+
+    monkeypatch.setattr(processes, "run_in_process_group", run)
+    monkeypatch.setattr(tongtu.model, "work", work)
+    manifest = precompile.run(workdir, mode="fast", compile_timeout=900, agent_timeout=5400)
+    assert manifest.status is PrecompileStatus.COMPILE_FAILED
+    assert latexmk_timeouts == [900, 900]
+    assert agent_timeouts == [5400]
+    assert "900s timeout" in manifest.message
+    assert "--compile-timeout" in manifest.message
 
 
 def test_zero_pages_fails_the_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -103,7 +103,36 @@ def test_attempt_compile_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     attempt = compiling.attempt_compile(tmp_path, "main.tex")
     assert attempt.outcome.timed_out
     assert not attempt.passed
-    assert str(compiling.COMPILE_TIMEOUT_SECONDS) in compiling.timeout_message(attempt)
+    message = compiling.timeout_message(attempt, 450)
+    assert "450s timeout" in message
+    assert "--compile-timeout" in message
+
+
+def record_timeouts(monkeypatch: pytest.MonkeyPatch) -> list[float | None]:
+    timeouts: list[float | None] = []
+    wired = processes.run_in_process_group
+
+    def run(command: list[str], cwd: Path, timeout: float | None, **kwargs: object) -> ProcessOutcome:
+        if "-C" not in command:
+            timeouts.append(timeout)
+        return wired(command, cwd, timeout, **kwargs)
+
+    monkeypatch.setattr(processes, "run_in_process_group", run)
+    return timeouts
+
+
+def test_attempt_compile_uses_the_default_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wire_latexmk(monkeypatch, [{}])
+    timeouts = record_timeouts(monkeypatch)
+    compiling.attempt_compile(tmp_path, "zh.tex")
+    assert timeouts == [compiling.DEFAULT_COMPILE_TIMEOUT_SECONDS] == [300]
+
+
+def test_attempt_compile_passes_the_given_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wire_latexmk(monkeypatch, [{}])
+    timeouts = record_timeouts(monkeypatch)
+    compiling.attempt_compile(tmp_path, "zh.tex", compile_timeout=1800)
+    assert timeouts == [1800]
 
 
 def test_attempt_compile_without_pdf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -140,6 +169,7 @@ def wire_work(
         *,
         mode: str,
         log_path: Path,
+        agent_timeout: float | None = None,
         report=None,
         extra_prompt: str = "",
         tongtu_python: bool = False,
@@ -255,6 +285,7 @@ def test_fix_warns_on_error_and_timeout(
     assert session.model == "rt/m1"
     assert len(warnings) == 1
     assert str(stop_reason) in warnings[0]
+    assert ("--agent-timeout" in warnings[0]) is (stop_reason is StopReason.TIMEOUT)
 
 
 def test_copy_src_tree_copies_every_file(tmp_path: Path) -> None:
@@ -326,7 +357,8 @@ def test_compile_with_fix_first_timeout_skips_the_fix_session(tmp_path: Path, mo
     attempt, session, failure = call_compile_with_fix(tmp_path, [])
     assert attempt is not None and session is None
     assert calls == []
-    assert str(compiling.COMPILE_TIMEOUT_SECONDS) in failure
+    assert "300s timeout" in failure
+    assert "--compile-timeout" in failure
 
 
 def test_compile_with_fix_fix_then_verify_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -360,7 +392,36 @@ def test_compile_with_fix_verify_timeout(tmp_path: Path, monkeypatch: pytest.Mon
     wire_work(monkeypatch, StopReason.FINISHED)
     attempt, session, failure = call_compile_with_fix(tmp_path, [])
     assert attempt is not None and session is not None
-    assert str(compiling.COMPILE_TIMEOUT_SECONDS) in failure
+    assert "300s timeout" in failure
+    assert "--compile-timeout" in failure
+
+
+def test_compile_with_fix_passes_both_timeouts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wire_latexmk(monkeypatch, [{"returncode": 1, "log": LOG_ERROR}, {"timeout": True}])
+    timeouts = record_timeouts(monkeypatch)
+    agent_timeouts: list[float | None] = []
+
+    def fake_work(skill: str, session_dir: Path, *, agent_timeout: float | None = None, **kwargs: object):
+        agent_timeouts.append(agent_timeout)
+        return WorkOutcome(session=Session(stop_reason=StopReason.FINISHED, model="rt/m1", duration_seconds=1.0))
+
+    monkeypatch.setattr(tongtu.model, "work", fake_work)
+    src, tree = make_tree(tmp_path)
+    attempt, session, failure = compiling.compile_with_fix(
+        "compile_fix",
+        tree,
+        "zh.tex",
+        tmp_path / "compile-fix.jsonl",
+        [],
+        lambda status, summary: None,
+        mode="smart",
+        notes_path=tmp_path / "out" / "paper.notes.json",
+        compile_timeout=900.5,
+        agent_timeout=5400,
+    )
+    assert timeouts == [900.5, 900.5]
+    assert agent_timeouts == [5400]
+    assert "900.5s timeout" in failure
 
 
 def test_compile_with_fix_verify_still_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

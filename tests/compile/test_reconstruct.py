@@ -11,7 +11,7 @@ import pymupdf
 import pytest
 
 import tongtu.model
-from tongtu import compiling
+from tongtu import compiling, processes
 from tongtu.artifacts.common import NotesFile, Session, StopReason
 from tongtu.artifacts.fetch import FetchManifest, FetchStatus
 from tongtu.artifacts.reconstruct import ReconstructStatus, RegionsFile
@@ -91,6 +91,7 @@ def fake_fix(calls: list[Path], action: FixAction) -> Callable[..., WorkOutcome]
         *,
         mode: str,
         log_path: Path,
+        agent_timeout: float | None = None,
         report=None,
         extra_prompt: str = "",
         tongtu_python: bool = False,
@@ -256,6 +257,7 @@ def fake_recognition(calls: list[tuple[str, Path, Path]], stop_reason: StopReaso
         *,
         mode: str,
         log_path: Path,
+        agent_timeout: float | None = None,
         report=None,
         extra_prompt: str = "",
         tongtu_python: bool = False,
@@ -364,6 +366,51 @@ def test_timed_out_recognition_sessions_are_still_verified_with_a_warning(
     assert manifest.formulas.session is not None and manifest.formulas.session.stop_reason is StopReason.TIMEOUT
     assert manifest.tables is not None and manifest.tables.passed == 1
     assert manifest.warnings == [timeout_warning("reconstruct_formula"), timeout_warning("reconstruct_table")]
+
+
+TEX_ENGINES = frozenset({"latexmk", "pdflatex", "xelatex"})
+
+
+def record_timeouts(monkeypatch: pytest.MonkeyPatch, work: Callable[..., WorkOutcome]) -> dict[str, set]:
+    recorded: dict[str, set] = {"compile": set(), "agent": set()}
+    wired_run = processes.run_in_process_group
+
+    def run(command: list[str], cwd: Path, timeout: float | None, **kwargs: object) -> processes.ProcessOutcome:
+        if command[0] in TEX_ENGINES and "-C" not in command:
+            recorded["compile"].add(timeout)
+        return wired_run(command, cwd, timeout, **kwargs)
+
+    def recording_work(*args: object, agent_timeout: float | None = None, **kwargs: object) -> WorkOutcome:
+        recorded["agent"].add(agent_timeout)
+        return work(*args, agent_timeout=agent_timeout, **kwargs)
+
+    monkeypatch.setattr(processes, "run_in_process_group", run)
+    monkeypatch.setattr(tongtu.model, "work", recording_work)
+    return recorded
+
+
+def test_recognition_compiles_and_sessions_use_the_given_timeouts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recognition_pdf: Path
+) -> None:
+    monkeypatch.setenv("TONGTU_HOME", str(tmp_path / "home"))
+    recorded = record_timeouts(monkeypatch, fake_recognition([], StopReason.FINISHED))
+    workdir = pdf_workdir(tmp_path, recognition_pdf)
+    manifest = reconstruct.run(workdir, mode="fast", compile_timeout=777, agent_timeout=4321)
+    assert manifest.status is ReconstructStatus.OK, manifest.message
+    assert recorded == {"compile": {777}, "agent": {4321}}
+
+
+def test_fix_session_and_its_verify_compile_use_the_given_timeouts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TONGTU_HOME", str(tmp_path / "home"))
+    calls: list[Path] = []
+    recorded = record_timeouts(monkeypatch, fake_fix(calls, widen_text))
+    workdir = pdf_workdir(tmp_path, small_print_pdf(tmp_path))
+    manifest = reconstruct.run(workdir, mode="fast", compile_timeout=777, agent_timeout=4321)
+    assert manifest.status is ReconstructStatus.OK, manifest.message
+    assert calls == [workdir.sandbox(reconstruct.STAGE_NAME)]
+    assert recorded == {"compile": {777}, "agent": {4321}}
 
 
 def test_crop_broken_during_recognition_is_reconstruct_failed(

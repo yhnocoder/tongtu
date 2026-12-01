@@ -13,6 +13,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from ..artifacts.reconstruct import RegionKind
+from ..compiling import DEFAULT_COMPILE_TIMEOUT_SECONDS
 from ..model.chat import Completion, reply_text, sendable_in_header
 from ..model.config import OmlxConfig
 from . import formula
@@ -221,16 +222,22 @@ def without_delimiter_sizes(latex: str) -> str:
     return DELIMITER_SIZE_RE.sub("", NULL_DELIMITER_RE.sub("", latex))
 
 
-def verify_replies(tree: Path, replies: Mapping[str, str], keys: Mapping[str, RegionKind]) -> dict[str, Verdict]:
+def verify_replies(
+    tree: Path,
+    replies: Mapping[str, str],
+    keys: Mapping[str, RegionKind],
+    *,
+    compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS,
+) -> dict[str, Verdict]:
     answered = {key: kind for key, kind in keys.items() if key in replies}
     latex = {key: normalized_formula(replies[key]) for key in answered}
-    verdicts = formula.verify_all(tree, latex, answered)
+    verdicts = formula.verify_all(tree, latex, answered, compile_timeout)
     retried = {
         key: plain
         for key in answered
         if not verdicts[key].passed and (plain := without_delimiter_sizes(latex[key])) != latex[key]
     }
     if retried:
-        second = formula.verify_all(tree, retried, {key: keys[key] for key in retried})
+        second = formula.verify_all(tree, retried, {key: keys[key] for key in retried}, compile_timeout)
         verdicts |= {key: verdict for key, verdict in second.items() if verdict.passed}
     return verdicts

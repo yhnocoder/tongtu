@@ -586,7 +586,7 @@ def test_config_list_shows_the_same_numbers_before_and_after_writing(
     after = runner.invoke(app, ["config", "list"]).stdout.splitlines()
     timeout = [line for line in before if line.startswith("modes.fast.timeout_seconds")]
     assert timeout == [line for line in after if line.startswith("modes.fast.timeout_seconds")]
-    assert timeout[0].split() == ["modes.fast.timeout_seconds", "3600"]
+    assert timeout[0].split() == ["modes.fast.timeout_seconds", "1200"]
 
 
 def test_config_set_reports_a_broken_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1710,41 +1710,126 @@ def test_translate_summary_counts_paragraphs_kept_in_english() -> None:
     assert cli.stage_summary(manifest) == "77 paragraphs, 2 kept in English, 16 new terms"
 
 
-@pytest.mark.parametrize(("name", "module"), [("precompile", "precompile"), ("compile", "compile")])
-def test_fix_stage_entries_pass_the_workdir_mode_and_report(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, module: str
+@pytest.mark.parametrize(
+    ("name", "manifest"),
+    [
+        ("reconstruct", ReconstructManifest(status=ReconstructStatus.OK, rebuilt=False)),
+        ("precompile", PrecompileManifest(status=PrecompileStatus.OK)),
+        ("compile", CompileManifest(status=CompileStatus.OK)),
+    ],
+)
+@pytest.mark.parametrize(
+    ("arguments", "timeouts"),
+    [([], (300, None)), (["--compile-timeout", "900", "--agent-timeout", "7200.5"], (900, 7200.5))],
+)
+def test_compile_stage_entries_pass_the_workdir_mode_timeouts_and_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    manifest: Manifest,
+    arguments: list[str],
+    timeouts: tuple[float, float | None],
 ) -> None:
     captured: dict = {}
 
-    def fake_run(workdir, *, mode, report):
-        captured.update(workdir=workdir, mode=mode, report=report)
-        return CompileManifest(status=CompileStatus.OK)
+    def fake_run(workdir, *, mode, compile_timeout, agent_timeout, report):
+        captured.update(
+            workdir=workdir, mode=mode, compile_timeout=compile_timeout, agent_timeout=agent_timeout, report=report
+        )
+        return manifest
 
-    monkeypatch.setattr(getattr(cli, module), "run", fake_run)
+    monkeypatch.setattr(getattr(cli, name), "run", fake_run)
     workdir = write_outputs(tmp_path, *STAGES[: STAGES.index(name)])
-    result = runner.invoke(app, ["stage", name, "2002.05202", "--workdir", str(workdir.path), "--mode", "fast"])
+    result = runner.invoke(
+        app, ["stage", name, "2002.05202", "--workdir", str(workdir.path), "--mode", "fast", *arguments]
+    )
     assert result.exit_code == 0
     assert captured["workdir"].path == workdir.path
     assert captured["mode"] == "fast"
+    assert (captured["compile_timeout"], captured["agent_timeout"]) == timeouts
     assert callable(captured["report"])
 
 
-def test_translate_entry_passes_the_mode_glossaries_and_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("arguments", "agent_timeout"), [([], None), (["--agent-timeout", "5400"], 5400)])
+def test_translate_entry_passes_the_mode_glossaries_timeout_and_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: list[str], agent_timeout: float | None
+) -> None:
     captured: dict = {}
 
-    def fake_run(workdir, *, mode, glossary_files, report):
-        captured.update(workdir=workdir, mode=mode, glossary_files=glossary_files, report=report)
+    def fake_run(workdir, *, mode, glossary_files, agent_timeout, report):
+        captured.update(
+            workdir=workdir, mode=mode, glossary_files=glossary_files, agent_timeout=agent_timeout, report=report
+        )
         return TranslateManifest(status=TranslateStatus.OK, mode=mode)
 
     monkeypatch.setattr(cli.translate, "run", fake_run)
     workdir = write_outputs(tmp_path, "fetch", "reconstruct", "precompile", "mask")
     result = runner.invoke(
-        app, ["stage", "translate", "2002.05202", "--workdir", str(workdir.path), "--glossary", "a.json"]
+        app, ["stage", "translate", "2002.05202", "--workdir", str(workdir.path), "--glossary", "a.json", *arguments]
     )
     assert result.exit_code == 0
     assert captured["workdir"].path == workdir.path
     assert (captured["mode"], captured["glossary_files"]) == ("smart", (Path("a.json"),))
+    assert captured["agent_timeout"] == agent_timeout
     assert callable(captured["report"])
+
+
+def test_run_passes_the_timeouts_to_every_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    captured: list[RunOptions] = []
+    wire_entries(monkeypatch, calls, captured=captured)
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "2002.05202v1",
+            "--workdir",
+            str(tmp_path / "paper"),
+            "--compile-timeout",
+            "1200",
+            "--agent-timeout",
+            "3600",
+        ],
+    )
+    assert result.exit_code == 0
+    assert calls == list(STAGES)
+    assert {(options.compile_timeout, options.agent_timeout) for options in captured} == {(1200, 3600)}
+
+
+def test_run_timeouts_default_to_the_compile_default_and_the_mode_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[RunOptions] = []
+    wire_entries(monkeypatch, [], captured=captured)
+    result = runner.invoke(app, ["run", "2002.05202v1", "--workdir", str(tmp_path / "paper")])
+    assert result.exit_code == 0
+    assert {(options.compile_timeout, options.agent_timeout) for options in captured} == {(300, None)}
+
+
+@pytest.mark.parametrize("command", ["run", "stage"])
+@pytest.mark.parametrize("option", ["--compile-timeout", "--agent-timeout"])
+@pytest.mark.parametrize("value", ["0", "-5", "abc", "nan", "inf"])
+def test_timeout_options_reject_values_that_are_not_positive_numbers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, option: str, value: str
+) -> None:
+    calls: list[str] = []
+    wire_entries(monkeypatch, calls)
+    arguments = ["run", "2002.05202v1"] if command == "run" else ["stage", "fetch", "2002.05202v1"]
+    result = runner.invoke(app, [*arguments, "--workdir", str(tmp_path / "paper"), option, value])
+    assert result.exit_code == cli.EXIT_USAGE
+    assert calls == []
+    assert not (tmp_path / "paper").exists()
+
+
+@pytest.mark.parametrize("command", ["run", "stage"])
+def test_help_shows_the_timeout_options_and_their_defaults(command: str) -> None:
+    result = runner.invoke(app, [command, "--help"], env={"COLUMNS": "200", "NO_COLOR": "1"})
+    assert result.exit_code == 0
+    text = " ".join(ANSI_ESCAPE_RE.sub("", result.stdout).replace("│", " ").split())
+    assert "--compile-timeout" in text
+    assert "[default: 300]" in text
+    assert "--agent-timeout" in text
+    assert "timeout_seconds of the mode in config.toml (1200 when config.toml does not set it)" in text
 
 
 LATEST_API_URL = "https://export.arxiv.org/api/query?id_list=2106.04426"
@@ -2624,7 +2709,7 @@ def test_config_list_json_gives_every_key_in_order(tmp_path: Path, monkeypatch: 
     assert list(values) == [key for key, _value in config_entries(loaded_config())]
     assert values["modes.default"] == "smart"
     assert values["modes.smart.timeout_seconds"] == 90.5
-    assert values["modes.fast.timeout_seconds"] == 3600
+    assert values["modes.fast.timeout_seconds"] == 1200
     assert values["pdf.crop_margins"] is False
     assert values["fonts.mono"] is None
     assert isinstance(values["fonts.main.regular"], str)

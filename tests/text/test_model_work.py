@@ -221,6 +221,26 @@ def test_mode_without_timeout_uses_the_default(configured: Path, monkeypatch: py
     assert option(recorded["command"], "--timeout") == str(DEFAULT_TIMEOUT_SECONDS)
 
 
+@pytest.mark.parametrize("mode", ["fast", "smart"])
+def test_agent_timeout_replaces_the_timeout_of_the_mode(
+    configured: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    recorded: dict = {}
+    record_run(monkeypatch, recorded, exited())
+    outcome = run_work(configured, mode, agent_timeout=5400.5)
+    assert outcome.session.stop_reason is StopReason.FINISHED
+    assert option(recorded["command"], "--timeout") == "5401"
+    assert recorded["timeout_seconds"] == 5400.5 + work_module.AGENTRUN_GRACE_SECONDS
+
+
+def test_agent_timeout_none_keeps_the_timeout_of_the_mode(configured: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded: dict = {}
+    record_run(monkeypatch, recorded, exited())
+    run_work(configured, "smart", agent_timeout=None)
+    assert option(recorded["command"], "--timeout") == "61"
+    assert recorded["timeout_seconds"] == 60.5 + work_module.AGENTRUN_GRACE_SECONDS
+
+
 def test_session_path_starts_with_the_base_python(configured: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     recorded: dict = {}
     record_run(monkeypatch, recorded, exited())
