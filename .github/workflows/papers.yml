@@ -98,16 +98,18 @@ jobs:
         run: |
           mkdir -p "$TONGTU_HOME"
           cat > "$TONGTU_HOME/config.toml" <<'TOML'
-          # 会话超时用默认的 3600 秒：translate 一次会话翻译整篇论文。作业上限 200 分钟，容得下 translate 与
-          # 两个修复会话各超时一次，会话超时要落在 manifest 而不是作业被杀；要涨一起涨。
+          # 会话超时写明 3600 秒，比默认的 1200 秒长：translate 一次会话翻译整篇论文。作业上限 200 分钟，容得下
+          # translate 与两个修复会话各超时一次，超时应当记进 manifest，不能让作业被终止。调整会话时限时，作业上限一起调整。
           [modes]
           default = "smart"
 
           [modes.fast]
           model = "pi/deepseek/deepseek-v4-pro"
+          timeout_seconds = 3600
 
           [modes.smart]
           model = "pi/deepseek/deepseek-v4-pro"
+          timeout_seconds = 3600
           TOML
 
       - run: uv run tongtu doctor

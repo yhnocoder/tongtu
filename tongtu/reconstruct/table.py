@@ -11,6 +11,7 @@ import pymupdf
 from pydantic import BaseModel, RootModel
 
 from ..artifacts.reconstruct import RegionKind, RegionsFile
+from ..compiling import DEFAULT_COMPILE_TIMEOUT_SECONDS
 from ..manifests import write_manifest
 from . import recognition
 from .crops import CROPS_DIRNAME, crop_path, open_crop
@@ -329,13 +330,13 @@ def comparison_problems(comparison: TableComparison) -> list[str]:
     return problems
 
 
-def rendered_glyphs(latex: str) -> list[Glyph] | str:
+def rendered_glyphs(latex: str, *, compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS) -> list[Glyph] | str:
     cjk = CJK_PACKAGE if CJK_RE.search(latex) else ""
     source = PREAMBLE + cjk + r"\begin{document}" + latex + r"\end{document}"
-    return recognition.compile_snippet(source, COMPILE_COMMAND, page_glyphs)
+    return recognition.compile_snippet(source, COMPILE_COMMAND, page_glyphs, compile_timeout=compile_timeout)
 
 
-def verify(crop: Path, latex: str) -> Verdict:
+def verify(crop: Path, latex: str, *, compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS) -> Verdict:
     if latex.strip() == SKIP:
         return Verdict(False, latex, SKIP)
     command = recognition.layout_command(latex)
@@ -344,7 +345,7 @@ def verify(crop: Path, latex: str) -> Verdict:
     original = page_glyphs(open_crop(crop)[0])
     if not original:
         return Verdict(False, latex, NO_TEXT_LAYER)
-    rendered = rendered_glyphs(latex)
+    rendered = rendered_glyphs(latex, compile_timeout=compile_timeout)
     if isinstance(rendered, str):
         return Verdict(False, latex, f"Your LaTeX failed: {rendered}")
     comparison = compare(original, rendered)
@@ -377,8 +378,17 @@ def prepare(tree: Path, session_dir: Path, keys: Sequence[str]) -> None:
     write_manifest(session_dir / HINTS_FILENAME, TableHints(hints))
 
 
-def verify_all(tree: Path, transcriptions: Mapping[str, str], keys: Sequence[str]) -> dict[str, Verdict]:
-    return recognition.verify_all(keys, transcriptions, lambda key, latex: verify(tree / crop_path(key), latex))
+def verify_all(
+    tree: Path,
+    transcriptions: Mapping[str, str],
+    keys: Sequence[str],
+    compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS,
+) -> dict[str, Verdict]:
+    return recognition.verify_all(
+        keys,
+        transcriptions,
+        lambda key, latex: verify(tree / crop_path(key), latex, compile_timeout=compile_timeout),
+    )
 
 
 def write_back(tex: str, verdicts: Mapping[str, Verdict], tree: Path) -> tuple[str, int]:

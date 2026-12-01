@@ -10,6 +10,7 @@ import pymupdf
 from pydantic import BaseModel, RootModel
 
 from ..artifacts.reconstruct import RegionKind, RegionsFile
+from ..compiling import DEFAULT_COMPILE_TIMEOUT_SECONDS
 from ..manifests import write_manifest
 from . import recognition
 from .checks import INLINE_CROP_RE
@@ -249,15 +250,21 @@ def difference_problem(comparison: Comparison) -> str:
     return ""
 
 
-def rendered_glyphs(body: str, kind: RegionKind) -> list[Glyph] | str:
+def rendered_glyphs(
+    body: str, kind: RegionKind, *, compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS
+) -> list[Glyph] | str:
     wrapped = rf"\[{body}\]" if kind is RegionKind.DISPLAY else f"${body}$"
-    rendered = recognition.compile_snippet(PREAMBLE + wrapped + r"\end{document}", COMPILE_COMMAND, page_glyphs)
+    rendered = recognition.compile_snippet(
+        PREAMBLE + wrapped + r"\end{document}", COMPILE_COMMAND, page_glyphs, compile_timeout=compile_timeout
+    )
     if isinstance(rendered, str) and rendered.startswith("!"):
         return f"{recognition.COMPILE_FAILED} {rendered}"
     return rendered
 
 
-def verify(crop: Path, latex: str, kind: RegionKind) -> Verdict:
+def verify(
+    crop: Path, latex: str, kind: RegionKind, *, compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS
+) -> Verdict:
     if latex.strip() == SKIP:
         return Verdict(False, latex, SKIP)
     problem = forbidden_problem(latex)
@@ -272,7 +279,7 @@ def verify(crop: Path, latex: str, kind: RegionKind) -> Verdict:
         return Verdict(False, latex, problem)
     best: tuple[bool, Verdict] | None = None
     for _name, candidate in variants(body, original):
-        rendered = rendered_glyphs(candidate, kind)
+        rendered = rendered_glyphs(candidate, kind, compile_timeout=compile_timeout)
         if isinstance(rendered, str):
             text, verdict = False, Verdict(False, candidate, rendered)
         else:
@@ -307,9 +314,16 @@ def prepare(tree: Path, session_dir: Path, keys: Mapping[str, RegionKind]) -> No
     write_manifest(session_dir / HINTS_FILENAME, FormulaHints(hints))
 
 
-def verify_all(tree: Path, transcriptions: Mapping[str, str], keys: Mapping[str, RegionKind]) -> dict[str, Verdict]:
+def verify_all(
+    tree: Path,
+    transcriptions: Mapping[str, str],
+    keys: Mapping[str, RegionKind],
+    compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS,
+) -> dict[str, Verdict]:
     return recognition.verify_all(
-        list(keys), transcriptions, lambda key, latex: verify(tree / crop_path(key), latex, keys[key])
+        list(keys),
+        transcriptions,
+        lambda key, latex: verify(tree / crop_path(key), latex, keys[key], compile_timeout=compile_timeout),
     )
 
 

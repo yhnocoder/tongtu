@@ -10,7 +10,7 @@ from tongtu.reconstruct import formula
 from tongtu.reconstruct.formula import Glyph
 from tongtu.reconstruct.recognition import RECOGNITION_PACKAGES, Verdict
 
-from ..conftest import run_skill_check
+from ..conftest import record_compile_timeouts, run_skill_check, write_text_crop
 
 PREAMBLE = "\\usepackage{bm}\\usepackage{fontspec}\n\\begin{document}\n"
 
@@ -226,3 +226,14 @@ def test_check_script_with_a_bad_rec_json_fails(tmp_path: Path, rec: str | None,
     result = run_skill_check(tmp_path, "reconstruct_formula")
     assert result.returncode == 1
     assert result.stdout.startswith(problem)
+
+
+@pytest.mark.parametrize(("arguments", "timeout"), [((), 300), ((900,), 900)])
+def test_verify_all_compiles_with_the_given_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: tuple[float, ...], timeout: float
+) -> None:
+    write_text_crop(tmp_path, "f1", "x+y")
+    timeouts = record_compile_timeouts(monkeypatch)
+    verdicts = formula.verify_all(tmp_path, {"f1": "x+y"}, {"f1": RegionKind.INLINE}, *arguments)
+    assert not verdicts["f1"].passed
+    assert timeouts and set(timeouts) == {timeout}

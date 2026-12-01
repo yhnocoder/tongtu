@@ -16,7 +16,7 @@ import pymupdf
 from .. import fonts, processes
 from ..artifacts.common import CompileReport
 from ..artifacts.reconstruct import CheckReport, RegionsFile
-from ..compiling import COMPILE_TIMEOUT_SECONDS
+from ..compiling import DEFAULT_COMPILE_TIMEOUT_SECONDS
 from .crops import CROPS_DIRNAME, crop_path, open_crop
 from .rebuild import MAIN_FILENAME, REGIONS_FILENAME
 
@@ -188,7 +188,7 @@ def draft_source(tex: str) -> str:
     return tex.replace(BEGIN_DOCUMENT, FLOATING_REMOVED + BEGIN_DOCUMENT, 1)
 
 
-def rebuilt_words(tree: Path) -> list[Word] | None:
+def rebuilt_words(tree: Path, *, compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS) -> list[Word] | None:
     with tempfile.TemporaryDirectory(prefix="tongtu-order-") as temporary:
         draft = Path(temporary) / "tree"
         draft.mkdir()
@@ -204,7 +204,7 @@ def rebuilt_words(tree: Path) -> list[Word] | None:
         processes.run_in_process_group(
             list(DRAFT_COMMAND),
             draft,
-            COMPILE_TIMEOUT_SECONDS,
+            compile_timeout,
             env=fonts.environment(fonts.configured(), os.environ),
         )
         if not pdf.is_file():
@@ -272,7 +272,14 @@ def failed_items(report: CheckReport) -> list[str]:
     return items
 
 
-def check(original: Path, tree: Path, compiled: CompileReport | None, regions: RegionsFile) -> CheckDetail:
+def check(
+    original: Path,
+    tree: Path,
+    compiled: CompileReport | None,
+    regions: RegionsFile,
+    *,
+    compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS,
+) -> CheckDetail:
     source_counts, source_pages = pdf_words(original)
     pdf = tree / Path(MAIN_FILENAME).with_suffix(".pdf")
     has_pdf = compiled is not None and compiled.pages > 0 and compiled.pdf_bytes > 0 and pdf.is_file()
@@ -293,7 +300,7 @@ def check(original: Path, tree: Path, compiled: CompileReport | None, regions: R
     rebuilt_counts, pages = pdf_words(pdf)
     recall, precision = recall_precision(source_counts, rebuilt_counts)
     masked = original_words(original, regions, masked=True)
-    drafted = rebuilt_words(tree)
+    drafted = rebuilt_words(tree, compile_timeout=compile_timeout)
     order = order_score(
         [word for word, _ in masked],
         [word for word, _ in original_words(original, regions, masked=False)],

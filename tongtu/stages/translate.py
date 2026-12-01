@@ -50,18 +50,25 @@ def run(
     *,
     mode: str,
     glossary_files: Sequence[Path] = (),
+    agent_timeout: float | None = None,
     report: Callable[[str, str], None] | None = None,
 ) -> TranslateManifest:
     paper_workdir.create()
     for path in (paper_workdir.manifest_path(STAGE_NAME), paper_workdir.translated, paper_workdir.paper_glossary):
         path.unlink(missing_ok=True)
-    manifest = _execute(paper_workdir, mode, tuple(glossary_files), report or (lambda status, summary: None))
+    manifest = _execute(
+        paper_workdir, mode, tuple(glossary_files), agent_timeout, report or (lambda status, summary: None)
+    )
     write_manifest(paper_workdir.manifest_path(STAGE_NAME), manifest)
     return manifest
 
 
 def _execute(
-    paper_workdir: Workdir, mode: str, cli_glossaries: tuple[Path, ...], report: Callable[[str, str], None]
+    paper_workdir: Workdir,
+    mode: str,
+    cli_glossaries: tuple[Path, ...],
+    agent_timeout: float | None,
+    report: Callable[[str, str], None],
 ) -> TranslateManifest:
     try:
         masked = paper_workdir.masked.read_text(encoding=ENCODING)
@@ -85,7 +92,7 @@ def _execute(
             return _accept(paper_workdir, session_dir, selection, mode, None, verdict, counts, warnings)
 
     report(SESSION_STATUS, "running")
-    session = _launch(paper_workdir, session_dir, selection, mode, warnings, report)
+    session = _launch(paper_workdir, session_dir, selection, mode, agent_timeout, warnings, report)
     verdict = _verify(masked, session_dir, selection)
     if verdict.ok:
         return _accept(paper_workdir, session_dir, selection, mode, session, verdict, counts, warnings)
@@ -108,6 +115,7 @@ def _launch(
     session_dir: Path,
     selection: Selection,
     mode: str,
+    agent_timeout: float | None,
     warnings: list[str],
     report: Callable[[str, str], None],
 ) -> Session:
@@ -126,6 +134,7 @@ def _launch(
         session_dir,
         mode=mode,
         log_path=paper_workdir.translate_log,
+        agent_timeout=agent_timeout,
         report=lambda action: report(SESSION_STATUS, action),
     )
     if outcome.session.stop_reason is StopReason.TIMEOUT:

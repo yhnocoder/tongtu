@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
 import re
@@ -54,12 +55,14 @@ from .artifacts.status import (
 )
 from .artifacts.translate import TranslateManifest
 from .arxiv import PaperArgumentError, PaperInput, parse_paper_argument
+from .compiling import DEFAULT_COMPILE_TIMEOUT_SECONDS
 from .config import DEV_HOME, HOME_ENV, config_path, home_dir, legacy_dirs_present, papers_dir
 from .console import console, error_console
 from .fonts import FONTS_DIR, family_files
 from .manifests import describe_error, load_manifest, write_manifest
 from .model import chat
 from .model.config import (
+    DEFAULT_TIMEOUT_SECONDS,
     SECRET_KEYS,
     FontFamily,
     FontsConfig,
@@ -147,6 +150,8 @@ class RunOptions:
     meta: PaperMeta | None
     glossary: tuple[Path, ...]
     mode: str
+    compile_timeout: float
+    agent_timeout: float | None
 
 
 @dataclass
@@ -175,11 +180,23 @@ def _fetch_entry(options: RunOptions, display: StageDisplay) -> Manifest:
 
 
 def _reconstruct_entry(options: RunOptions, display: StageDisplay) -> Manifest:
-    return reconstruct.run(options.workdir, mode=options.mode, report=display.action)
+    return reconstruct.run(
+        options.workdir,
+        mode=options.mode,
+        compile_timeout=options.compile_timeout,
+        agent_timeout=options.agent_timeout,
+        report=display.action,
+    )
 
 
 def _precompile_entry(options: RunOptions, display: StageDisplay) -> Manifest:
-    return precompile.run(options.workdir, mode=options.mode, report=display.action)
+    return precompile.run(
+        options.workdir,
+        mode=options.mode,
+        compile_timeout=options.compile_timeout,
+        agent_timeout=options.agent_timeout,
+        report=display.action,
+    )
 
 
 def _mask_entry(options: RunOptions, display: StageDisplay) -> Manifest:
@@ -191,12 +208,19 @@ def _translate_entry(options: RunOptions, display: StageDisplay) -> Manifest:
         options.workdir,
         mode=options.mode,
         glossary_files=options.glossary,
+        agent_timeout=options.agent_timeout,
         report=display.action,
     )
 
 
 def _compile_entry(options: RunOptions, display: StageDisplay) -> Manifest:
-    return compile.run(options.workdir, mode=options.mode, report=display.action)
+    return compile.run(
+        options.workdir,
+        mode=options.mode,
+        compile_timeout=options.compile_timeout,
+        agent_timeout=options.agent_timeout,
+        report=display.action,
+    )
 
 
 STAGE_ENTRIES: dict[str, Callable[[RunOptions, StageDisplay], Manifest]] = {
@@ -237,6 +261,35 @@ WorkdirOpt = Annotated[
 ModeOpt = Annotated[
     ModeName | None,
     typer.Option("--mode", help="mode of the agent sessions in this run; defaults to [modes] default in config.toml"),
+]
+
+
+def _positive_seconds(value: float | None) -> float | None:
+    if value is not None and not (math.isfinite(value) and value > 0):
+        raise typer.BadParameter(f"must be a finite number of seconds greater than 0; got {value:g}")
+    return value
+
+
+CompileTimeoutOpt = Annotated[
+    float,
+    typer.Option(
+        "--compile-timeout",
+        metavar="SECONDS",
+        callback=_positive_seconds,
+        help="time limit of each latexmk compile in this run",
+    ),
+]
+AgentTimeoutOpt = Annotated[
+    float | None,
+    typer.Option(
+        "--agent-timeout",
+        metavar="SECONDS",
+        callback=_positive_seconds,
+        help=(
+            "time limit of each agent session in this run; defaults to timeout_seconds of the mode in config.toml "
+            f"({DEFAULT_TIMEOUT_SECONDS:g} when config.toml does not set it)"
+        ),
+    ),
 ]
 LatestOpt = Annotated[bool, typer.Option("--latest", help="query arXiv for the latest version and use it")]
 DevOpt = Annotated[
@@ -365,6 +418,8 @@ def _options(
     workdir: Path | None,
     glossary: list[Path] | None,
     mode: str,
+    compile_timeout: float,
+    agent_timeout: float | None,
     *,
     latest: bool = False,
     may_query: bool = False,
@@ -376,6 +431,8 @@ def _options(
         meta=meta,
         glossary=tuple(glossary or ()),
         mode=mode,
+        compile_timeout=compile_timeout,
+        agent_timeout=agent_timeout,
     )
 
 
@@ -498,12 +555,16 @@ def run(
     glossary: GlossaryOpt = None,
     workdir: WorkdirOpt = None,
     mode: ModeOpt = None,
+    compile_timeout: CompileTimeoutOpt = DEFAULT_COMPILE_TIMEOUT_SECONDS,
+    agent_timeout: AgentTimeoutOpt = None,
     latest: LatestOpt = False,
     dev: DevOpt = False,
 ) -> None:
     _apply_dev(dev)
     mode_name, mode_line = _mode(mode)
-    options = _options(paper, workdir, glossary, mode_name, latest=latest, may_query=True)
+    options = _options(
+        paper, workdir, glossary, mode_name, compile_timeout, agent_timeout, latest=latest, may_query=True
+    )
     console.print(f"workdir {options.workdir.path}")
     console.print(f"mode    {mode_line}")
     with _running(options.workdir, RunCommand.RUN, mode_name):
@@ -536,6 +597,8 @@ def stage(
     glossary: GlossaryOpt = None,
     workdir: WorkdirOpt = None,
     mode: ModeOpt = None,
+    compile_timeout: CompileTimeoutOpt = DEFAULT_COMPILE_TIMEOUT_SECONDS,
+    agent_timeout: AgentTimeoutOpt = None,
     dev: DevOpt = False,
 ) -> None:
     _apply_dev(dev)
@@ -546,7 +609,15 @@ def stage(
         raise typer.BadParameter(
             "missing argument PAPER (arXiv id / arXiv URL / local source directory / local PDF file)"
         )
-    options = _options(paper, workdir, glossary, _mode(mode)[0], may_query=name.value == "fetch")
+    options = _options(
+        paper,
+        workdir,
+        glossary,
+        _mode(mode)[0],
+        compile_timeout,
+        agent_timeout,
+        may_query=name.value == "fetch",
+    )
     missing = [
         upstream for upstream in STAGES[: STAGES.index(name.value)] if not outputs_present(options.workdir, upstream)
     ]

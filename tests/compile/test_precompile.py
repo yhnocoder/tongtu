@@ -53,6 +53,7 @@ def test_arxiv_1905_12322v3_double_missing_inputs(
         *,
         mode: str,
         log_path: Path,
+        agent_timeout: float | None = None,
         report=None,
         extra_prompt: str = "",
         tongtu_python: bool = False,
@@ -545,6 +546,6 @@ def test_a_float_taller_than_the_page_stops_at_the_page_limit(tmp_path: Path) ->
     attempt = compiling.attempt_compile(tmp_path, "main.tex")
     assert not attempt.passed
     assert not attempt.outcome.timed_out
-    assert attempt.outcome.duration_seconds < compiling.COMPILE_TIMEOUT_SECONDS / 4
+    assert attempt.outcome.duration_seconds < compiling.DEFAULT_COMPILE_TIMEOUT_SECONDS / 4
     assert attempt.log_text is not None
     assert f"! tongtu: the document passed {precompile.PAGE_LIMIT} pages" in attempt.log_text

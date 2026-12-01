@@ -7,10 +7,13 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import pymupdf
 import pytest
 
-from tongtu import masking, synctex
+from tongtu import masking, processes, synctex
 from tongtu.model.work import SKILL_ROOT
+from tongtu.processes import ProcessOutcome
+from tongtu.reconstruct.crops import crop_path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -81,3 +84,22 @@ def run_skill_check(session_dir: Path, skill: str, *keys: str) -> subprocess.Com
     return subprocess.run(
         [sys.executable, str(skill_copy / "check.py"), *keys], cwd=session_dir, capture_output=True, text=True
     )
+
+
+def record_compile_timeouts(monkeypatch: pytest.MonkeyPatch) -> list[float | None]:
+    timeouts: list[float | None] = []
+
+    def run(command: list[str], cwd: Path, timeout: float | None, **kwargs: object) -> ProcessOutcome:
+        timeouts.append(timeout)
+        return ProcessOutcome(returncode=-9, stdout=b"", stderr=b"", timed_out=True, duration_seconds=1.0)
+
+    monkeypatch.setattr(processes, "run_in_process_group", run)
+    return timeouts
+
+
+def write_text_crop(tree: Path, key: str, text: str) -> None:
+    path = tree / crop_path(key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document = pymupdf.open()
+    document.new_page(width=120, height=40).insert_text((10, 25), text)
+    document.save(path)

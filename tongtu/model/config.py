@@ -74,7 +74,7 @@ class OmlxConfig(BaseModel):
     api_key: ApiKey = ""
 
 
-DEFAULT_TIMEOUT_SECONDS = 3600
+DEFAULT_TIMEOUT_SECONDS = 1200
 
 SECRET_KEYS = frozenset({"abstract.api_key", "omlx.api_key"})
 

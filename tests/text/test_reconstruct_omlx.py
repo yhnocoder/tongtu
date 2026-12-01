@@ -7,8 +7,11 @@ import httpx
 import pymupdf
 import pytest
 
+from tongtu.artifacts.reconstruct import RegionKind
 from tongtu.model.config import OmlxConfig
 from tongtu.reconstruct import omlx
+
+from ..conftest import record_compile_timeouts, write_text_crop
 
 KEY = "sk-FAKE-SECRET-1"
 
@@ -290,3 +293,13 @@ def test_normalized_formula(reply: str, latex: str) -> None:
 )
 def test_without_delimiter_sizes(latex: str, plain: str) -> None:
     assert omlx.without_delimiter_sizes(latex) == plain
+
+
+def test_verify_replies_compiles_with_the_given_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_text_crop(tmp_path, "f1", "x+y")
+    timeouts = record_compile_timeouts(monkeypatch)
+    verdicts = omlx.verify_replies(
+        tmp_path, {"f1": r"\left(x+y\right)"}, {"f1": RegionKind.INLINE}, compile_timeout=900
+    )
+    assert not verdicts["f1"].passed
+    assert timeouts and set(timeouts) == {900}

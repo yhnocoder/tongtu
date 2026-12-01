@@ -9,6 +9,8 @@ from tongtu.artifacts.reconstruct import CheckReport
 from tongtu.reconstruct import checks
 from tongtu.reconstruct.crops import CropError
 
+from ..conftest import record_compile_timeouts
+
 WORDS = [f"word{chr(97 + index // 26)}{chr(97 + index % 26)}" for index in range(40)]
 
 
@@ -128,3 +130,15 @@ def test_page_count_allows_the_larger_of_the_ratio_and_two_extra_pages(
     source_pages: int, pages: int, passed: bool
 ) -> None:
     assert (checks.page_count_problem(pages, source_pages) == "") is passed
+
+
+@pytest.mark.parametrize(("arguments", "timeout"), [({}, 300), ({"compile_timeout": 900}, 900)])
+def test_rebuilt_words_compiles_the_draft_with_the_given_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: dict[str, float], timeout: float
+) -> None:
+    (tmp_path / "main.tex").write_text(
+        "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n", encoding="utf-8"
+    )
+    timeouts = record_compile_timeouts(monkeypatch)
+    assert checks.rebuilt_words(tmp_path, **arguments) is None
+    assert timeouts == [timeout]

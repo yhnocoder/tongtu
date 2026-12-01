@@ -176,16 +176,24 @@ def run(
     paper_workdir: Workdir,
     *,
     mode: str,
+    compile_timeout: float = compiling.DEFAULT_COMPILE_TIMEOUT_SECONDS,
+    agent_timeout: float | None = None,
     report: Callable[[str, str], None] | None = None,
 ) -> PrecompileManifest:
     paper_workdir.create()
     pipeline.clean(paper_workdir, STAGE_NAME)
-    manifest = _execute(paper_workdir, mode, report or (lambda status, summary: None))
+    manifest = _execute(paper_workdir, mode, compile_timeout, agent_timeout, report or (lambda status, summary: None))
     write_manifest(paper_workdir.manifest_path(STAGE_NAME), manifest)
     return manifest
 
 
-def _execute(paper_workdir: Workdir, mode: str, report: Callable[[str, str], None]) -> PrecompileManifest:
+def _execute(
+    paper_workdir: Workdir,
+    mode: str,
+    compile_timeout: float,
+    agent_timeout: float | None,
+    report: Callable[[str, str], None],
+) -> PrecompileManifest:
     src = paper_workdir.src
     warnings: list[str] = []
     candidates = _scan_candidates(src, warnings)
@@ -221,6 +229,7 @@ def _execute(paper_workdir: Workdir, mode: str, report: Callable[[str, str], Non
             warnings,
             mode=mode,
             notes_path=paper_workdir.notes,
+            agent_timeout=agent_timeout,
             report=lambda action: report("fix session", action),
         )
         src = tree
@@ -268,6 +277,8 @@ def _execute(paper_workdir: Workdir, mode: str, report: Callable[[str, str], Non
         report,
         mode=mode,
         notes_path=paper_workdir.notes,
+        compile_timeout=compile_timeout,
+        agent_timeout=agent_timeout,
         fix_session=fix_session,
     )
     if final is None or failure:

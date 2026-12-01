@@ -22,4 +22,7 @@ def describe_error(error: Exception) -> str:
 
 
 def timeout_warning(session: str) -> str:
-    return f"the {session} session ended with timeout; the verdict still comes from the scripted checks"
+    return (
+        f"the {session} session ended with timeout; the verdict still comes from the scripted checks. "
+        "Raise the limit with --agent-timeout SECONDS."
+    )

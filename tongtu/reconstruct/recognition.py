@@ -13,7 +13,7 @@ import pymupdf
 from pydantic import RootModel, ValidationError
 
 from .. import processes
-from ..compiling import COMPILE_TIMEOUT_SECONDS
+from ..compiling import DEFAULT_COMPILE_TIMEOUT_SECONDS
 from ..manifests import describe_error
 from .crops import SQRT, crop_path
 
@@ -148,12 +148,18 @@ def layout_command(latex: str) -> str:
     return match.group(0) if match else ""
 
 
-def compile_snippet[T](source: str, command: Sequence[str], read: Callable[[pymupdf.Page], T]) -> T | str:
+def compile_snippet[T](
+    source: str,
+    command: Sequence[str],
+    read: Callable[[pymupdf.Page], T],
+    *,
+    compile_timeout: float = DEFAULT_COMPILE_TIMEOUT_SECONDS,
+) -> T | str:
     with tempfile.TemporaryDirectory(prefix="tongtu-recognition-") as temporary:
         folder = Path(temporary)
         (folder / SNIPPET_FILENAME).write_text(source, encoding="utf-8")
         try:
-            outcome = processes.run_in_process_group(list(command), folder, COMPILE_TIMEOUT_SECONDS)
+            outcome = processes.run_in_process_group(list(command), folder, compile_timeout)
         except OSError as error:
             return f"failed to run {command[0]} ({describe_error(error)})"
         pdf = (folder / SNIPPET_FILENAME).with_suffix(".pdf")
