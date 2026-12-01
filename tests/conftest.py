@@ -29,6 +29,7 @@ def agentrun_download_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         raise OSError(f"tests do not download {url}")
 
     monkeypatch.setattr(work, "_download_executable", refuse)
+    work.agentrun_version_problem.cache_clear()
     return install_path
 
 

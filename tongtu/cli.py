@@ -74,7 +74,7 @@ from .model.config import (
     validation_lines,
     write_config,
 )
-from .model.work import AGENTRUN_EXECUTABLE, agentrun_executable
+from .model.work import AGENTRUN_EXECUTABLE, agentrun_executable, agentrun_version_problem
 from .pipeline import STAGES, clean, clean_from, downstream, first_pending, implied_complete, outputs_present
 from .processes import OUTPUT_EXCERPT_CHARS
 from .stages import compile, fetch, mask, precompile, reconstruct, translate
@@ -1154,7 +1154,12 @@ def _config_group(config: ModelsConfig | None, detail: str) -> DoctorGroup:
 def _agentrun_group(executable: str | None, detail: str) -> DoctorGroup:
     if executable is None:
         return DoctorGroup("agentrun", [DoctorItem(AGENTRUN_EXECUTABLE, DoctorMark.FAILED, "", (detail,))])
-    shown = detail if detail != executable else _home_relative(executable)
+    if detail != executable:
+        return DoctorGroup("agentrun", [DoctorItem(AGENTRUN_EXECUTABLE, DoctorMark.OK, detail)])
+    shown = _home_relative(executable)
+    problem = agentrun_version_problem(executable)
+    if problem:
+        return DoctorGroup("agentrun", [DoctorItem(AGENTRUN_EXECUTABLE, DoctorMark.FAILED, shown, (problem,))])
     return DoctorGroup("agentrun", [DoctorItem(AGENTRUN_EXECUTABLE, DoctorMark.OK, shown)])
 
 

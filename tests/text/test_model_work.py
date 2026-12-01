@@ -28,6 +28,8 @@ AGENTRUN = "/fake/bin/agentrun"
 
 real_which = shutil.which
 
+real_subprocess_run = subprocess.run
+
 SKILLS = ("smoke", "translate")
 
 END_USAGE = {
@@ -76,8 +78,20 @@ def configured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (skill_root / skill / "SKILL.md").write_text(f"{skill} 的做法", encoding="utf-8")
     monkeypatch.setattr(work_module, "SKILL_ROOT", skill_root)
     monkeypatch.setattr(shutil, "which", lambda name: AGENTRUN if name == "agentrun" else None)
+    fake_version(monkeypatch, "agentrun 1.1.0\n")
     (tmp_path / "paper").mkdir()
     return tmp_path
+
+
+def fake_version(monkeypatch: pytest.MonkeyPatch, stdout: str, returncode: int = 0) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        return subprocess.CompletedProcess(command, returncode, stdout, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return calls
 
 
 def record_run(
@@ -579,7 +593,7 @@ def test_the_command_passes_agentrun_dry_run(configured: Path, monkeypatch: pyte
     checked: dict = {}
 
     def dry_run(command: list[str], cwd: Path, timeout_seconds: float | None, **kwargs: object) -> ProcessOutcome:
-        completed = subprocess.run(
+        completed = real_subprocess_run(
             [*command, "--dry-run", "--sandbox", "off"],
             cwd=cwd,
             input=kwargs["input_bytes"],
@@ -592,3 +606,72 @@ def test_the_command_passes_agentrun_dry_run(configured: Path, monkeypatch: pyte
     monkeypatch.setattr(work_module, "run_in_process_group", dry_run)
     run_work(configured)
     assert checked["returncode"] == 0, checked["stderr"]
+
+
+def test_an_existing_log_is_kept_under_its_start_time(configured: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    logs = configured / "logs"
+    logs.mkdir()
+    (logs / "smoke.jsonl").write_text('{"type":"start","time":"2026-11-30T03:01:54.000Z"}\n', encoding="utf-8")
+    (logs / "smoke.raw.jsonl").write_text("old raw\n", encoding="utf-8")
+    record_run(monkeypatch, {}, exited(), lines=(b'{"type":"start"}\n', end_line("finished")))
+    run_work(configured)
+    assert sorted(path.name for path in logs.iterdir()) == [
+        "smoke.20261130T030154Z.jsonl",
+        "smoke.20261130T030154Z.raw.jsonl",
+        "smoke.jsonl",
+    ]
+    assert (logs / "smoke.20261130T030154Z.raw.jsonl").read_text(encoding="utf-8") == "old raw\n"
+    assert (logs / "smoke.jsonl").read_bytes() == b'{"type":"start"}\n' + end_line("finished")
+
+
+@pytest.mark.parametrize(
+    ("stdout", "returncode", "expected"),
+    [
+        ("agentrun 1.0.1\n", 0, "agentrun 1.0.1 is older than the required 1.1.0; update it: "),
+        (
+            "agentrun\n",
+            0,
+            "no version in the output of /fake/bin/agentrun --version (exit code 0): agentrun; update it: ",
+        ),
+        ("", 2, "no version in the output of /fake/bin/agentrun --version (exit code 2): (empty); update it: "),
+    ],
+)
+def test_an_old_or_unreadable_agentrun_does_not_start_the_session(
+    configured: Path, monkeypatch: pytest.MonkeyPatch, stdout: str, returncode: int, expected: str
+) -> None:
+    calls = fake_version(monkeypatch, stdout, returncode)
+    recorded: dict = {}
+    record_run(monkeypatch, recorded, exited())
+    outcome = run_work(configured)
+    assert outcome.session.stop_reason is StopReason.ERROR
+    assert outcome.detail == expected + work_module.AGENTRUN_MANUAL_INSTALL
+    assert recorded == {}
+    assert calls == [[AGENTRUN, "--version"]]
+
+
+@pytest.mark.parametrize("version", ["1.1.0", "1.1.1", "1.10.0", "2.0"])
+def test_agentrun_at_or_above_the_required_version_runs(
+    configured: Path, monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    fake_version(monkeypatch, f"agentrun {version}\n")
+    record_run(monkeypatch, {}, exited())
+    assert run_work(configured).session.stop_reason is StopReason.FINISHED
+
+
+def test_the_version_is_checked_once_per_process(configured: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = fake_version(monkeypatch, "agentrun 1.1.0\n")
+    record_run(monkeypatch, {}, exited())
+    run_work(configured)
+    run_work(configured)
+    assert calls == [[AGENTRUN, "--version"]]
+
+
+def test_a_freshly_installed_agentrun_is_not_version_checked(configured: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setattr(work_module.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(work_module.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(work_module, "_download_executable", lambda url, destination: None)
+    calls = fake_version(monkeypatch, "agentrun 1.0.1\n")
+    record_run(monkeypatch, {}, exited())
+    assert run_work(configured).session.stop_reason is StopReason.FINISHED
+    assert calls == []

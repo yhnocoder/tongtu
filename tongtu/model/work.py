@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
 import platform
+import re
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -23,7 +26,7 @@ from ..arxiv import REQUEST_TIMEOUT_SECONDS
 from ..assets import asset_path
 from ..manifests import describe_error
 from ..processes import OUTPUT_EXCERPT_CHARS, run_in_process_group
-from ..workdir import raw_log_path
+from ..workdir import archive_log, raw_log_path
 from .config import Target, load_config, mode_target
 
 SKILL_ROOT = asset_path("skill")
@@ -34,7 +37,9 @@ PROMPT = "读 {skill_path}/SKILL.md，按它做；现场是当前目录这棵树
 
 AGENTRUN_EXECUTABLE = "agentrun"
 
-AGENTRUN_VERSION = "1.0.1"
+AGENTRUN_VERSION = "1.1.0"
+
+AGENTRUN_VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
 
 AGENTRUN_INSTALL_PATH = Path("~/.local/bin/agentrun")
 
@@ -135,7 +140,11 @@ def _launch(
     executable, detail = agentrun_executable()
     if executable is None:
         return StopReason.ERROR, None, detail
-    if report is not None and detail != executable:
+    if detail == executable:
+        problem = agentrun_version_problem(executable)
+        if problem:
+            return StopReason.ERROR, None, problem
+    elif report is not None:
         report(detail)
 
     skill_path = skill_dir(skill)
@@ -181,6 +190,7 @@ def _launch(
         environment = fonts.environment(fonts.configured(), os.environ) | {"TONGTU_DISABLE": "1"}
         try:
             log_path.parent.mkdir(parents=True, exist_ok=True)
+            archive_log(log_path)
             with log_path.open("wb") as events_file:
                 outcome = run_in_process_group(
                     command,
@@ -248,6 +258,33 @@ def agentrun_executable() -> tuple[str | None, str]:
             f"install it by hand: {AGENTRUN_MANUAL_INSTALL}"
         )
     return str(installed), f"installed {AGENTRUN_EXECUTABLE} {AGENTRUN_VERSION} to {installed}"
+
+
+@functools.cache
+def agentrun_version_problem(executable: str) -> str:
+    try:
+        completed = subprocess.run([executable, "--version"], capture_output=True, text=True)
+    except OSError as error:
+        return f"failed to run {executable} --version ({describe_error(error)}); install it by hand: {AGENTRUN_MANUAL_INSTALL}"
+    output = completed.stdout.strip()
+    found = AGENTRUN_VERSION_RE.search(output.splitlines()[0]) if output else None
+    if completed.returncode != 0 or found is None:
+        excerpt = (output or completed.stderr.strip())[:OUTPUT_EXCERPT_CHARS]
+        return (
+            f"no version in the output of {executable} --version (exit code {completed.returncode}): "
+            f"{excerpt or '(empty)'}; update it: {AGENTRUN_MANUAL_INSTALL}"
+        )
+    version = found.group()
+    if _version_numbers(version) < _version_numbers(AGENTRUN_VERSION):
+        return (
+            f"{AGENTRUN_EXECUTABLE} {version} is older than the required {AGENTRUN_VERSION}; "
+            f"update it: {AGENTRUN_MANUAL_INSTALL}"
+        )
+    return ""
+
+
+def _version_numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
 
 
 def _download_executable(url: str, destination: Path) -> None:

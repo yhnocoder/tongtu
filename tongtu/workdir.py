@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .config import papers_dir
@@ -20,6 +22,10 @@ ENCODING = "utf-8"
 LOG_SUFFIX = ".jsonl"
 
 RAW_LOG_SUFFIX = ".raw.jsonl"
+
+LOG_TIME_FORMAT = "%Y%m%dT%H%M%SZ"
+
+LOG_START_EVENT = "start"
 
 
 class WorkdirError(ValueError):
@@ -49,6 +55,47 @@ def resolve(
 
 def raw_log_path(log_path: Path) -> Path:
     return log_path.with_name(log_path.name.removesuffix(LOG_SUFFIX) + RAW_LOG_SUFFIX)
+
+
+def archive_log(log_path: Path) -> None:
+    raw_path = raw_log_path(log_path)
+    present = [path for path in (log_path, raw_path) if path.exists()]
+    if not present:
+        return
+    stamp = (_start_time(log_path) or _modified_time(present[0])).strftime(LOG_TIME_FORMAT)
+    name = log_path.name.removesuffix(LOG_SUFFIX)
+    suffix = ""
+    attempt = 1
+    while True:
+        archived = log_path.with_name(f"{name}.{stamp}{suffix}{LOG_SUFFIX}")
+        archived_raw = raw_log_path(archived)
+        if not archived.exists() and not archived_raw.exists():
+            break
+        attempt += 1
+        suffix = f"-{attempt}"
+    if log_path.exists():
+        log_path.rename(archived)
+    if raw_path.exists():
+        raw_path.rename(archived_raw)
+
+
+def _start_time(log_path: Path) -> datetime | None:
+    try:
+        with log_path.open("rb") as file:
+            event = json.loads(file.readline())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(event, dict) or event.get("type") != LOG_START_EVENT or not isinstance(event.get("time"), str):
+        return None
+    try:
+        started = datetime.fromisoformat(event["time"])
+    except ValueError:
+        return None
+    return started.astimezone(UTC) if started.tzinfo is not None else started.replace(tzinfo=UTC)
+
+
+def _modified_time(path: Path) -> datetime:
+    return datetime.fromtimestamp(path.stat().st_mtime, UTC)
 
 
 @dataclass(frozen=True)

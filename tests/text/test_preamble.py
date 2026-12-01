@@ -317,3 +317,38 @@ def test_comments_and_other_encodings_are_left_alone() -> None:
     output, warnings = run(text)
     assert output == text
     assert warnings == []
+
+
+PX_PAPER = """\\documentclass{article}
+\\usepackage{graphicx}
+\\begin{document}
+% \\includegraphics[trim={5px 0 0 0}]{old}
+\\includegraphics[trim={5px 0 0 0},clip,width=.5\\linewidth]{fig}
+A 3px gap. \\hspace{2px}
+\\includegraphics*[viewport=0 0 12.5 px 40px]{wide}\\includegraphics{plain}
+\\end{document}
+"""
+
+
+def test_px_in_includegraphics_options_becomes_bp() -> None:
+    warnings: list[str] = []
+    adapted = preamble.adapt(PX_PAPER, warnings)
+    assert "\\includegraphics[trim={5bp 0 0 0},clip,width=.5\\linewidth]{fig}" in adapted
+    assert "\\includegraphics*[viewport=0 0 12.5bp 40bp]{wide}\\includegraphics{plain}" in adapted
+    assert warnings == [
+        "changed the px unit to bp in the options of \\includegraphics at line 5",
+        "changed the px unit to bp in the options of \\includegraphics at line 7",
+    ]
+
+
+def test_px_in_comments_and_outside_includegraphics_is_kept() -> None:
+    adapted = preamble.adapt(PX_PAPER, [])
+    assert "% \\includegraphics[trim={5px 0 0 0}]{old}" in adapted
+    assert "A 3px gap. \\hspace{2px}" in adapted
+
+
+def test_px_inside_a_longer_word_is_kept() -> None:
+    source = "\\documentclass{article}\n\\begin{document}\n\\includegraphics[page=2,alt={3pxl}]{fig}\n\\end{document}\n"
+    warnings: list[str] = []
+    assert preamble.adapt(source, warnings) == source
+    assert warnings == []

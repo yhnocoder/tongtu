@@ -298,13 +298,13 @@ def test_acmart_keeps_the_line_spread_past_its_baselinestretch_check() -> None:
     paper = PLAIN_PAPER.replace("\\documentclass[11pt]{article}", "\\documentclass[sigconf]{acmart}")
     output = precompile._inject_cjk(paper.encode("utf-8"), [], FontsConfig())
     guard = output.index(ACMART_GUARD)
-    assert output.index(b"\\linespread{1.4}") < guard < output.index(b"% ---- end tongtu (precompile) ----")
+    assert output.index(b"\\linespread{1.4}") < guard < output.rindex(b"% ---- end tongtu (precompile) ----")
     assert guard < output.index(b"\\begin{document}")
 
 
 def test_the_injected_block_starts_with_stand_ins_for_pdftex_commands() -> None:
     output = precompile._inject_cjk(PLAIN_PAPER.encode("utf-8"), [], FontsConfig())
-    head = output.index(b"% ---- injected by tongtu (precompile) ----\n")
+    head = output.rindex(b"% ---- injected by tongtu (precompile) ----\n")
     stand_ins = (
         b"\\providecommand\\pdfglyphtounicode[2]{}\n",
         b"\\ifdefined\\pdfsuppressptexinfo\\else\\newcount\\pdfsuppressptexinfo\\fi\n",
@@ -316,7 +316,7 @@ def test_the_injected_block_starts_with_stand_ins_for_pdftex_commands() -> None:
 
 def test_other_classes_do_not_touch_the_acmart_baselinestretch() -> None:
     output = precompile._inject_cjk(PLAIN_PAPER.encode("utf-8"), [], FontsConfig())
-    assert b"\\linespread{1.4}\n% ---- end tongtu (precompile) ----\n" in output
+    assert b"\\linespread{1.4}\n" + precompile.SOUL_CJK + b"% ---- end tongtu (precompile) ----\n" in output
     assert b"ACM@origbaselinestretch" not in output
 
 
@@ -518,7 +518,8 @@ def test_inject_passes_through_existing_xecjk(tmp_path: Path, monkeypatch: pytes
     workdir, _ = run_ok_setup(tmp_path, monkeypatch, {"main.tex": paper})
     precompile.run(workdir, mode="fast")
     output = (workdir.build / "precompile.tex").read_text(encoding="utf-8")
-    assert "injected by tongtu" not in output
+    assert "AutoFakeBold" not in output
+    assert output == BEFORE_CLASS_HOOKS + paper
 
 
 def test_inject_passes_through_ctex_class(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -526,7 +527,47 @@ def test_inject_passes_through_ctex_class(tmp_path: Path, monkeypatch: pytest.Mo
     workdir, _ = run_ok_setup(tmp_path, monkeypatch, {"main.tex": paper})
     precompile.run(workdir, mode="fast")
     output = (workdir.build / "precompile.tex").read_text(encoding="utf-8")
-    assert "injected by tongtu" not in output
+    assert "AutoFakeBold" not in output
+    assert output == BEFORE_CLASS_HOOKS + paper
+
+
+BEFORE_CLASS_HOOKS = (
+    "% ---- injected by tongtu (precompile) ----\n"
+    "\\AddToHook{package/microtype/after}{\\renewcommand*\\DisableLigatures[2][]{}}\n"
+    "\\makeatletter\\AddToHook{shipout/after}{\\ifnum\\ReadonlyShipoutCounter>1500 "
+    "\\errmessage{tongtu: the document passed 1500 pages; a float or a loop keeps adding empty pages}"
+    "\\@@input tongtu-page-limit \\fi}\\makeatother\n"
+    "% ---- end tongtu (precompile) ----\n"
+)
+
+
+def test_the_ligatures_and_page_limit_hooks_come_before_the_documentclass() -> None:
+    paper = "\\newif\\iffinal\n" + PLAIN_PAPER
+    output = precompile._inject_cjk(paper.encode("utf-8"), [], FontsConfig()).decode("utf-8")
+    assert output.startswith("\\newif\\iffinal\n" + BEFORE_CLASS_HOOKS + "\\documentclass[11pt]{article}\n")
+    assert output.index("\\documentclass") < output.index("\\usepackage[AutoFakeBold=2]{xeCJK}")
+
+
+def test_the_class_hooks_come_before_a_documentclass_over_several_lines() -> None:
+    paper = PLAIN_PAPER.replace("\\documentclass[11pt]{article}", "\\documentclass[11pt]{%\narticle}")
+    output = precompile._inject_cjk(paper.encode("utf-8"), [], FontsConfig()).decode("utf-8")
+    assert output.startswith(BEFORE_CLASS_HOOKS + "\\documentclass[11pt]{%\narticle}\n% ---- injected by tongtu")
+
+
+def test_without_a_documentclass_the_class_hooks_open_the_file() -> None:
+    paper = PLAIN_PAPER.replace("\\documentclass[11pt]{article}\n", "")
+    output = precompile._inject_cjk(paper.encode("utf-8"), [], FontsConfig()).decode("utf-8")
+    assert output.startswith(BEFORE_CLASS_HOOKS + "% ---- injected by tongtu (precompile) ----\n\\providecommand")
+
+
+def test_the_injected_block_maps_soul_commands_to_xecjkfntef() -> None:
+    output = precompile._inject_cjk(PLAIN_PAPER.encode("utf-8"), [], FontsConfig()).decode("utf-8")
+    block = output[output.index("\\usepackage[AutoFakeBold=2]{xeCJK}") : output.index("\\begin{document}")]
+    hook = block.index("\\AddToHook{package/soul/after}{%\n  \\RequirePackage{xeCJKfntef}%")
+    assert block.index("\\linespread{1.4}") < hook < block.index("% ---- end tongtu (precompile) ----")
+    assert "\\RenewDocumentCommand\\hl{m}{\\CJKunderanyline{0pt}{\\SOUL@hlcolor{" in block
+    assert "\\RenewDocumentCommand\\ul{m}{\\CJKunderline{#1}}" in block
+    assert "\\RenewDocumentCommand\\st{m}{\\CJKsout{#1}}" in block
 
 
 def test_inject_replaces_cjkutf8(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

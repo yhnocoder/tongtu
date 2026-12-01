@@ -83,9 +83,11 @@ TU_FONT_SUBSTITUTES: dict[str, str] = {
     "pcr": "texgyrecursor",
 }
 
+INJECTED_BEGIN = b"% ---- injected by tongtu (precompile) ----\n"
+
 XECJK_HEAD = (
-    rb"""% ---- injected by tongtu (precompile) ----
-\providecommand\pdfglyphtounicode[2]{}
+    INJECTED_BEGIN
+    + rb"""\providecommand\pdfglyphtounicode[2]{}
 \ifdefined\pdfsuppressptexinfo\else\newcount\pdfsuppressptexinfo\fi
 \providecommand\DeclareUnicodeCharacter[2]{%
   \begingroup\lccode`\~="#1\relax\lowercase{\endgroup\gdef~}{#2}\catcode"#1=\active}
@@ -130,10 +132,36 @@ XECJK_TAIL = rb"""\XeTeXlinebreaklocale "zh"
 \linespread{1.4}
 """
 
+SOUL_CJK = rb"""\makeatletter
+\AddToHook{package/soul/after}{%
+  \RequirePackage{xeCJKfntef}%
+  \RenewDocumentCommand\hl{m}{\CJKunderanyline{0pt}{\SOUL@hlcolor{\smash{\rule[-0.3em]{1.2pt}{1.15em}}}}{#1}}%
+  \RenewDocumentCommand\ul{m}{\CJKunderline{#1}}%
+  \RenewDocumentCommand\st{m}{\CJKsout{#1}}}
+\makeatother
+"""
+
 ACMART_BASELINESTRETCH = rb"""\makeatletter\let\ACM@origbaselinestretch\baselinestretch\makeatother
 """
 
 XECJK_END = b"% ---- end tongtu (precompile) ----\n"
+
+PAGE_LIMIT = 1500
+
+PAGE_LIMIT_HOOK = (
+    rb"\makeatletter\AddToHook{shipout/after}{\ifnum\ReadonlyShipoutCounter>%d "
+    rb"\errmessage{tongtu: the document passed %d pages; a float or a loop keeps adding empty pages}"
+    rb"\@@input tongtu-page-limit \fi}\makeatother"
+) % (PAGE_LIMIT, PAGE_LIMIT)
+
+BEFORE_CLASS_HOOKS = (
+    INJECTED_BEGIN
+    + rb"\AddToHook{package/microtype/after}{\renewcommand*\DisableLigatures[2][]{}}"
+    + b"\n"
+    + PAGE_LIMIT_HOOK
+    + b"\n"
+    + XECJK_END
+)
 
 
 @dataclass(frozen=True)
@@ -547,9 +575,11 @@ def _inject_cjk(source: bytes, warnings: list[str], fonts: FontsConfig) -> bytes
     document_index = _line_index_of(lines, BEGIN_DOCUMENT_MARKER)
     preamble_end = document_index if document_index is not None else len(lines)
     packages = _preamble_packages(lines[:preamble_end])
-    documentclass, class_end_index = _find_documentclass(lines, preamble_end)
+    documentclass, class_start_index, class_end_index = _find_documentclass(lines, preamble_end)
+    hook_at = class_start_index if class_start_index is not None else 0
+    before_class = b"".join(lines[:hook_at]) + BEFORE_CLASS_HOOKS
     if packages & CJK_PACKAGES or documentclass in CTEX_CLASSES:
-        return source
+        return before_class + b"".join(lines[hook_at:])
     if class_end_index is None:
         warnings.append(
             "no \\documentclass outside comments in the expansion; "
@@ -558,7 +588,12 @@ def _inject_cjk(source: bytes, warnings: list[str], fonts: FontsConfig) -> bytes
         insert_at = 0
     else:
         insert_at = class_end_index + 1
-    return b"".join(lines[:insert_at]) + _xecjk_block(fonts, warnings, documentclass) + b"".join(lines[insert_at:])
+    return (
+        before_class
+        + b"".join(lines[hook_at:insert_at])
+        + _xecjk_block(fonts, warnings, documentclass)
+        + b"".join(lines[insert_at:])
+    )
 
 
 def _adapt_preamble(output: bytes, warnings: list[str]) -> bytes:
@@ -582,6 +617,7 @@ def _xecjk_block(fonts: FontsConfig, warnings: list[str], documentclass: bytes |
             _font_command(rb"\setCJKmonofont", mono, None) + b"\n",
             _font_substitution(TU_FONT_SUBSTITUTES),
             XECJK_TAIL,
+            SOUL_CJK,
             ACMART_BASELINESTRETCH if documentclass == b"acmart" else b"",
             XECJK_END,
         )
@@ -657,15 +693,15 @@ def _preamble_packages(lines: list[bytes]) -> set[bytes]:
     return packages
 
 
-def _find_documentclass(lines: list[bytes], preamble_end: int) -> tuple[bytes | None, int | None]:
+def _find_documentclass(lines: list[bytes], preamble_end: int) -> tuple[bytes | None, int | None, int | None]:
     for index, line in enumerate(lines[:preamble_end]):
         code = _code_before_comment(line)
         match = DOCUMENTCLASS_RE.search(code)
         if match is not None:
-            return match.group(2).strip(), index
+            return match.group(2).strip(), index, index
         if any(marker in code for marker in DOCUMENT_CLASS_MARKERS):
-            return None, _brace_balance_end(lines, index, preamble_end)
-    return None, None
+            return None, index, _brace_balance_end(lines, index, preamble_end)
+    return None, None, None
 
 
 def _brace_balance_end(lines: list[bytes], start: int, preamble_end: int) -> int:
