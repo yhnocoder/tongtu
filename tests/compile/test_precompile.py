@@ -9,7 +9,7 @@ import pytest
 from pypdf import PdfReader
 
 import tongtu.model
-from tongtu import fonts, processes, texlog
+from tongtu import compiling, fonts, processes, texlog
 from tongtu.artifacts.common import Session, StopReason
 from tongtu.artifacts.precompile import PrecompileStatus
 from tongtu.model.config import FontFamily, FontsConfig
@@ -533,3 +533,18 @@ def test_px_lengths_in_includegraphics_compile(tmp_path: Path) -> None:
     completed = xelatex_main(tmp_path)
     assert completed.returncode == 0, completed.stdout[-2000:]
     assert "Illegal unit of measure" not in completed.stdout
+
+
+def test_a_float_taller_than_the_page_stops_at_the_page_limit(tmp_path: Path) -> None:
+    paper = (
+        "\\documentclass{article}\n\\usepackage{float}\n\\usepackage{lineno}\n\\begin{document}\n中文正文\n"
+        "\\begin{figure}[H]\n\\rule{1pt}{1.2\\textheight}\n\\caption{过高的图}\n\\end{figure}\n\\end{document}\n"
+    )
+    injected = precompile._inject_cjk(paper.encode("utf-8"), [], FontsConfig())
+    (tmp_path / "main.tex").write_bytes(injected)
+    attempt = compiling.attempt_compile(tmp_path, "main.tex")
+    assert not attempt.passed
+    assert not attempt.outcome.timed_out
+    assert attempt.outcome.duration_seconds < compiling.COMPILE_TIMEOUT_SECONDS / 4
+    assert attempt.log_text is not None
+    assert f"! tongtu: the document passed {precompile.PAGE_LIMIT} pages" in attempt.log_text

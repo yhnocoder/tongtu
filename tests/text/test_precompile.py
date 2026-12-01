@@ -519,7 +519,7 @@ def test_inject_passes_through_existing_xecjk(tmp_path: Path, monkeypatch: pytes
     precompile.run(workdir, mode="fast")
     output = (workdir.build / "precompile.tex").read_text(encoding="utf-8")
     assert "AutoFakeBold" not in output
-    assert output == LIGATURES_HOOK + paper
+    assert output == BEFORE_CLASS_HOOKS + paper
 
 
 def test_inject_passes_through_ctex_class(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -528,33 +528,36 @@ def test_inject_passes_through_ctex_class(tmp_path: Path, monkeypatch: pytest.Mo
     precompile.run(workdir, mode="fast")
     output = (workdir.build / "precompile.tex").read_text(encoding="utf-8")
     assert "AutoFakeBold" not in output
-    assert output == LIGATURES_HOOK + paper
+    assert output == BEFORE_CLASS_HOOKS + paper
 
 
-LIGATURES_HOOK = (
+BEFORE_CLASS_HOOKS = (
     "% ---- injected by tongtu (precompile) ----\n"
     "\\AddToHook{package/microtype/after}{\\renewcommand*\\DisableLigatures[2][]{}}\n"
+    "\\makeatletter\\AddToHook{shipout/after}{\\ifnum\\ReadonlyShipoutCounter>1500 "
+    "\\errmessage{tongtu: the document passed 1500 pages; a float or a loop keeps adding empty pages}"
+    "\\@@input tongtu-page-limit \\fi}\\makeatother\n"
     "% ---- end tongtu (precompile) ----\n"
 )
 
 
-def test_the_ligatures_hook_comes_before_the_documentclass() -> None:
+def test_the_ligatures_and_page_limit_hooks_come_before_the_documentclass() -> None:
     paper = "\\newif\\iffinal\n" + PLAIN_PAPER
     output = precompile._inject_cjk(paper.encode("utf-8"), [], FontsConfig()).decode("utf-8")
-    assert output.startswith("\\newif\\iffinal\n" + LIGATURES_HOOK + "\\documentclass[11pt]{article}\n")
+    assert output.startswith("\\newif\\iffinal\n" + BEFORE_CLASS_HOOKS + "\\documentclass[11pt]{article}\n")
     assert output.index("\\documentclass") < output.index("\\usepackage[AutoFakeBold=2]{xeCJK}")
 
 
-def test_the_ligatures_hook_comes_before_a_documentclass_over_several_lines() -> None:
+def test_the_class_hooks_come_before_a_documentclass_over_several_lines() -> None:
     paper = PLAIN_PAPER.replace("\\documentclass[11pt]{article}", "\\documentclass[11pt]{%\narticle}")
     output = precompile._inject_cjk(paper.encode("utf-8"), [], FontsConfig()).decode("utf-8")
-    assert output.startswith(LIGATURES_HOOK + "\\documentclass[11pt]{%\narticle}\n% ---- injected by tongtu")
+    assert output.startswith(BEFORE_CLASS_HOOKS + "\\documentclass[11pt]{%\narticle}\n% ---- injected by tongtu")
 
 
-def test_without_a_documentclass_the_ligatures_hook_opens_the_file() -> None:
+def test_without_a_documentclass_the_class_hooks_open_the_file() -> None:
     paper = PLAIN_PAPER.replace("\\documentclass[11pt]{article}\n", "")
     output = precompile._inject_cjk(paper.encode("utf-8"), [], FontsConfig()).decode("utf-8")
-    assert output.startswith(LIGATURES_HOOK + "% ---- injected by tongtu (precompile) ----\n\\providecommand")
+    assert output.startswith(BEFORE_CLASS_HOOKS + "% ---- injected by tongtu (precompile) ----\n\\providecommand")
 
 
 def test_the_injected_block_maps_soul_commands_to_xecjkfntef() -> None:

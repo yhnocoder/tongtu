@@ -146,8 +146,21 @@ ACMART_BASELINESTRETCH = rb"""\makeatletter\let\ACM@origbaselinestretch\baseline
 
 XECJK_END = b"% ---- end tongtu (precompile) ----\n"
 
-LIGATURES_HOOK = (
-    INJECTED_BEGIN + rb"\AddToHook{package/microtype/after}{\renewcommand*\DisableLigatures[2][]{}}" + b"\n" + XECJK_END
+PAGE_LIMIT = 1500
+
+PAGE_LIMIT_HOOK = (
+    rb"\makeatletter\AddToHook{shipout/after}{\ifnum\ReadonlyShipoutCounter>%d "
+    rb"\errmessage{tongtu: the document passed %d pages; a float or a loop keeps adding empty pages}"
+    rb"\@@input tongtu-page-limit \fi}\makeatother"
+) % (PAGE_LIMIT, PAGE_LIMIT)
+
+BEFORE_CLASS_HOOKS = (
+    INJECTED_BEGIN
+    + rb"\AddToHook{package/microtype/after}{\renewcommand*\DisableLigatures[2][]{}}"
+    + b"\n"
+    + PAGE_LIMIT_HOOK
+    + b"\n"
+    + XECJK_END
 )
 
 
@@ -564,7 +577,7 @@ def _inject_cjk(source: bytes, warnings: list[str], fonts: FontsConfig) -> bytes
     packages = _preamble_packages(lines[:preamble_end])
     documentclass, class_start_index, class_end_index = _find_documentclass(lines, preamble_end)
     hook_at = class_start_index if class_start_index is not None else 0
-    before_class = b"".join(lines[:hook_at]) + LIGATURES_HOOK
+    before_class = b"".join(lines[:hook_at]) + BEFORE_CLASS_HOOKS
     if packages & CJK_PACKAGES or documentclass in CTEX_CLASSES:
         return before_class + b"".join(lines[hook_at:])
     if class_end_index is None:
