@@ -1167,21 +1167,74 @@ def test_copied_tree_without_readme_stays_ambiguous(tmp_path: Path) -> None:
     assert manifest.status is PrecompileStatus.MAIN_AMBIGUOUS
 
 
+CONFIG_INPUT_MAIN = "\\input{config}\n\\begin{document}\nHello world.\n\\end{document}\n"
+
+
+def toplevel_readme(filename: str) -> str:
+    return json.dumps({"sources": [{"usage": "toplevel", "filename": filename}]})
+
+
+def test_arxiv_2602_02338_readme_toplevel_without_documentclass_is_picked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {
+        "main.tex": CONFIG_INPUT_MAIN,
+        "config.tex": "\\documentclass{article}\n\\usepackage{graphicx}\n",
+        "00README.json": toplevel_readme("main.tex"),
+    }
+    workdir, _ = run_ok_setup(tmp_path, monkeypatch, files)
+    manifest = precompile.run(workdir, mode="fast")
+    assert manifest.status is PrecompileStatus.OK
+    assert manifest.main_file == "main.tex"
+    assert not any("00README.json" in line for line in manifest.warnings)
+
+
+def test_readme_toplevel_is_picked_when_no_file_has_documentclass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {
+        "main.tex": CONFIG_INPUT_MAIN,
+        "config.ltx": "\\documentclass{article}\n",
+        "00README.json": toplevel_readme("./main.tex"),
+    }
+    workdir, _ = run_ok_setup(tmp_path, monkeypatch, files)
+    manifest = precompile.run(workdir, mode="fast")
+    assert manifest.status is PrecompileStatus.OK
+    assert manifest.main_file == "main.tex"
+
+
+def test_readme_toplevel_outside_src_with_no_candidates_is_main_not_found(tmp_path: Path) -> None:
+    files = {"../x.tex": CONFIG_INPUT_MAIN, "00README.json": toplevel_readme("../x.tex")}
+    manifest = precompile.run(make_workdir(tmp_path, files), mode="fast")
+    assert manifest.status is PrecompileStatus.MAIN_NOT_FOUND
+
+
 @pytest.mark.parametrize(
     "readme",
     [
-        {"sources": [{"usage": "toplevel", "filename": "style.tex"}]},
         {"sources": [{"usage": "toplevel", "filename": "missing.tex"}]},
+        {"sources": [{"usage": "toplevel", "filename": "notes.txt"}]},
+        {"sources": [{"usage": "toplevel", "filename": "../x.tex"}]},
+        {"sources": [{"usage": "toplevel", "filename": "/tmp/x.tex"}]},
+        {"sources": [{"usage": "toplevel", "filename": "link.tex"}]},
         {"sources": [{"usage": "toplevel", "filename": "a.tex"}, {"usage": "toplevel", "filename": "b.tex"}]},
         {"sources": [{"usage": "ignore", "filename": "a.tex"}]},
     ],
-    ids=["without-documentclass", "missing-file", "two-toplevel", "no-toplevel"],
+    ids=["missing-file", "not-tex", "outside-src", "absolute", "symlink", "two-toplevel", "no-toplevel"],
 )
 def test_unusable_readme_falls_back_without_a_warning(
     readme: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    files = {"style.tex": "\\section{x}\n", "a.tex": PLAIN_PAPER, "b.tex": PLAIN_PAPER, "main.tex": PLAIN_PAPER}
+    files = {
+        "notes.txt": CONFIG_INPUT_MAIN,
+        "../x.tex": CONFIG_INPUT_MAIN,
+        "style.tex": CONFIG_INPUT_MAIN,
+        "a.tex": PLAIN_PAPER,
+        "b.tex": PLAIN_PAPER,
+        "main.tex": PLAIN_PAPER,
+    }
     workdir, _ = run_ok_setup(tmp_path, monkeypatch, {**files, "00README.json": json.dumps(readme)})
+    (workdir.src / "link.tex").symlink_to(workdir.src / "style.tex")
     manifest = precompile.run(workdir, mode="fast")
     assert manifest.status is PrecompileStatus.OK
     assert manifest.main_file == "main.tex"

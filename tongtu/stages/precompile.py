@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import shutil
 import tempfile
@@ -203,13 +204,14 @@ def _execute(
     src = paper_workdir.src
     warnings: list[str] = []
     candidates = _scan_candidates(src, warnings)
-    if not candidates:
+    declared_main_file = _declared_main_file(src, warnings)
+    if declared_main_file is None and not candidates:
         return PrecompileManifest(
             status=PrecompileStatus.MAIN_NOT_FOUND,
             warnings=warnings,
             message="no .tex file under src/ contains \\documentclass outside comments; cannot pick a main file.",
         )
-    main_file = _declared_main_file(src, candidates, warnings) or _select_main_file(candidates)
+    main_file = declared_main_file or _select_main_file(candidates)
     if main_file is None:
         return PrecompileManifest(
             status=PrecompileStatus.MAIN_AMBIGUOUS,
@@ -338,7 +340,7 @@ def _scan_candidates(src: Path, warnings: list[str]) -> list[tuple[str, bool]]:
     return candidates
 
 
-def _declared_main_file(src: Path, candidates: list[tuple[str, bool]], warnings: list[str]) -> str | None:
+def _declared_main_file(src: Path, warnings: list[str]) -> str | None:
     path = src / ARXIV_README_FILENAME
     if not path.is_file():
         return None
@@ -349,9 +351,15 @@ def _declared_main_file(src: Path, candidates: list[tuple[str, bool]], warnings:
             f"cannot parse {ARXIV_README_FILENAME}, picking the main file without it: {describe_error(error)}"
         )
         return None
-    if len(declared) != 1 or declared[0] not in {name for name, _ in candidates}:
+    if len(declared) != 1:
         return None
-    return declared[0]
+    main_file = posixpath.normpath(declared[0])
+    if posixpath.isabs(main_file) or main_file.split("/")[0] == ".." or not main_file.endswith(".tex"):
+        return None
+    path = src / main_file
+    if path.is_symlink() or not path.is_file():
+        return None
+    return main_file
 
 
 def _toplevel_files(readme: str) -> list[str]:

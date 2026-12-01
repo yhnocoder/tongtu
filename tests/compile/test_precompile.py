@@ -446,6 +446,31 @@ def test_arxiv_2603_26164_input_in_an_abstract_argument_is_expanded(tmp_path: Pa
     assert warning.startswith("\\input{fig} in an argument of \\resizebox is not expanded")
 
 
+def test_arxiv_2602_02338_readme_toplevel_inputting_the_document_class_expands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TONGTU_HOME", str(tmp_path / "home"))
+    workdir = Workdir(tmp_path / "paper")
+    workdir.create()
+    (workdir.src / "main.tex").write_text("\\input{config}\n\\begin{document}\nHello world.\n\\end{document}\n")
+    (workdir.src / "config.tex").write_text("\\documentclass{article}\n\\usepackage{graphicx}\n")
+    (workdir.src / "00README.json").write_text(
+        json.dumps({"sources": [{"usage": "toplevel", "filename": "main.tex"}], "spec_version": 1})
+    )
+
+    def work(skill: str, session_dir: Path, **kwargs: object) -> WorkOutcome:
+        raise AssertionError("a declared main file that inputs the document class must not need a fix session")
+
+    monkeypatch.setattr(tongtu.model, "work", work)
+    manifest = precompile.run(workdir, mode="fast")
+    assert manifest.main_file == "main.tex"
+    assert manifest.status is PrecompileStatus.OK, manifest.message
+    assert manifest.fix_session is None
+    text = workdir.precompile_tex.read_text(encoding="utf-8")
+    assert "\\documentclass{article}" in text
+    assert "\\begin{document}" in text
+
+
 def test_arxiv_2607_24653_inputs_in_command_arguments_compile_unexpanded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
