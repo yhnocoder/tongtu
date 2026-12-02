@@ -414,3 +414,78 @@ def test_run_broken_environments_table_is_mask_failed(tmp_path: Path, monkeypatc
     assert manifest.status is MaskStatus.MASK_FAILED
     assert "environment table" in manifest.message
     assert not outputs_present(workdir, "mask")
+
+
+def test_arxiv_2603_26164_preamble_abstract_command_is_an_abstract_caption(environments_table) -> None:
+    source = (
+        "\\documentclass{dataflow}\n\\title{T}\n\\abstract{\nSome text.\n}\n"
+        "\\begin{document}\n\\maketitle\nBody.\n\\end{document}\n"
+    )
+    outcome = assert_roundtrip(source, environments_table)
+    [caption] = outcome.captions
+    assert caption.kind is CaptionKind.ABSTRACT
+    token = masking.block_token(caption.id)
+    assert f"\n{token} Some text.\n" in outcome.masked
+    translated = outcome.masked.replace(f"{token} Some text.", f"{token} 一些文字。")
+    unmasked = masking.unmask(translated, outcome.blocks, outcome.captions)
+    assert "\\abstract{一些文字。}\n\\begin{document}" in unmasked.text
+
+
+@pytest.mark.parametrize(
+    ("preamble", "expected"),
+    [
+        ("\\begin{abstract}\nFirst.\n\\end{abstract}\n\\abstract{Second.}\n", "First."),
+        ("\\abstract[opt] {First.}\n\\begin{abstract}\nSecond.\n\\end{abstract}\n", "First."),
+        ("\\abstract{First.}\n\\abstract{Second.}\n", "First."),
+    ],
+    ids=["environment-first", "command-first", "two-commands"],
+)
+def test_only_the_first_preamble_abstract_is_extracted(preamble: str, expected: str, environments_table) -> None:
+    source = f"\\documentclass{{article}}\n{preamble}\\begin{{document}}\nBody.\n\\end{{document}}\n"
+    outcome = assert_roundtrip(source, environments_table)
+    assert [(caption.kind, caption.masked_text) for caption in outcome.captions] == [(CaptionKind.ABSTRACT, expected)]
+
+
+def test_abstract_command_without_a_group_is_skipped(environments_table) -> None:
+    source = (
+        "\\documentclass{article}\n\\let\\abstract\\relax\n\\renewcommand{\\abstract}{x}\n"
+        "\\begin{document}\nBody.\n\\end{document}\n"
+    )
+    outcome = assert_roundtrip(source, environments_table)
+    assert outcome.captions == ()
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "\\renewcommand\\abstract[1]{\\section*{Abstract}#1}",
+        "\\renewcommand*\\abstract[1]{\\section*{Abstract}#1}",
+        "\\def\\abstract#1{\\section*{Abstract}#1}",
+        "\\let\\abstract\\relax",
+        "\\DeclareRobustCommand\\abstract[1]{#1}",
+    ],
+    ids=["renewcommand", "renewcommand-star", "def", "let", "declare-robust"],
+)
+def test_abstract_defined_in_the_preamble_is_not_an_abstract(definition: str, environments_table) -> None:
+    source = (
+        f"\\documentclass{{article}}\n{definition}\n\\begin{{abstract}}Text.\\end{{abstract}}\n"
+        "\\begin{document}\nBody.\n\\end{document}\n"
+    )
+    outcome = assert_roundtrip(source, environments_table)
+    assert [(caption.kind, caption.masked_text) for caption in outcome.captions] == [(CaptionKind.ABSTRACT, "Text.")]
+
+
+def test_abstract_defined_by_def_has_no_slot(environments_table) -> None:
+    source = (
+        "\\documentclass{article}\n\\def\\abstract#1{\\gdef\\theabstract{#1}}\n"
+        "\\begin{document}\nBody.\n\\end{document}\n"
+    )
+    outcome = assert_roundtrip(source, environments_table)
+    assert outcome.captions == ()
+
+
+def test_abstract_command_in_the_body_is_not_extracted(environments_table) -> None:
+    source = "\\documentclass{article}\n\\begin{document}\n\\abstract{Body abstract.}\nText.\n\\end{document}\n"
+    outcome = assert_roundtrip(source, environments_table)
+    assert outcome.captions == ()
+    assert "\\abstract{Body abstract.}" in outcome.masked

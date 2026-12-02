@@ -424,6 +424,53 @@ def test_expansion_keeps_percent_inside_code_and_empties_comments_elsewhere(tmp_
     assert "drop this" not in text
 
 
+def test_arxiv_2603_26164_input_in_an_abstract_argument_is_expanded(tmp_path: Path) -> None:
+    (tmp_path / "main.tex").write_text(
+        "\\documentclass{article}\n"
+        "\\abstract{\n\\input{sections/abs}\n}\n"
+        "\\begin{document}\n"
+        "\\resizebox{1pt}{!}{\\input{fig}}\n"
+        "\\end{document}\n"
+    )
+    (tmp_path / "sections").mkdir()
+    (tmp_path / "sections" / "abs.tex").write_text("Abstract sentence.\n")
+    (tmp_path / "fig.tex").write_text("figure\n")
+    warnings: list[str] = []
+    expanded, failure, _ = precompile._expand(tmp_path, "main.tex", warnings)
+    assert expanded is not None, failure
+    text = expanded.replace(precompile.KEPT_INPUT_MARK, b"\\").decode("utf-8")
+    assert text.startswith("\\documentclass{article}\n\\abstract{\nAbstract sentence.\n")
+    assert "\\input{sections/abs}" not in text
+    assert "\\resizebox{1pt}{!}{\\input{fig}}\n" in text
+    [warning] = precompile._kept_input_warnings(text.encode())
+    assert warning.startswith("\\input{fig} in an argument of \\resizebox is not expanded")
+
+
+def test_arxiv_2602_02338_readme_toplevel_inputting_the_document_class_expands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TONGTU_HOME", str(tmp_path / "home"))
+    workdir = Workdir(tmp_path / "paper")
+    workdir.create()
+    (workdir.src / "main.tex").write_text("\\input{config}\n\\begin{document}\nHello world.\n\\end{document}\n")
+    (workdir.src / "config.tex").write_text("\\documentclass{article}\n\\usepackage{graphicx}\n")
+    (workdir.src / "00README.json").write_text(
+        json.dumps({"sources": [{"usage": "toplevel", "filename": "main.tex"}], "spec_version": 1})
+    )
+
+    def work(skill: str, session_dir: Path, **kwargs: object) -> WorkOutcome:
+        raise AssertionError("a declared main file that inputs the document class must not need a fix session")
+
+    monkeypatch.setattr(tongtu.model, "work", work)
+    manifest = precompile.run(workdir, mode="fast")
+    assert manifest.main_file == "main.tex"
+    assert manifest.status is PrecompileStatus.OK, manifest.message
+    assert manifest.fix_session is None
+    text = workdir.precompile_tex.read_text(encoding="utf-8")
+    assert "\\documentclass{article}" in text
+    assert "\\begin{document}" in text
+
+
 def test_arxiv_2607_24653_inputs_in_command_arguments_compile_unexpanded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

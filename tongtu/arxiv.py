@@ -228,31 +228,41 @@ def _fresh(fetched_at: datetime) -> bool:
 
 def query(arxiv_id: str, version: int | None = None) -> PaperMeta:
     paper_id = arxiv_id if version is None else versioned_id(arxiv_id, version)
+    response = get(f"{API_URL}?id_list={paper_id}", f"arXiv API request for {paper_id}")
+    return parse_feed(response.text, paper_id)
+
+
+def get(url: str, description: str) -> httpx.Response:
     retries = 0
     while True:
         try:
             response = httpx.get(
-                f"{API_URL}?id_list={paper_id}",
+                url,
                 headers={"User-Agent": USER_AGENT},
                 timeout=REQUEST_TIMEOUT_SECONDS,
                 follow_redirects=True,
             )
             if response.status_code in RETRYABLE_STATUS_CODES and retries < ARXIV_RETRIES:
                 seconds = retry_wait_seconds(response.headers.get("Retry-After"), retries)
-                retries += 1
-                error_console.print(
-                    f"arXiv rate limit (HTTP {response.status_code}), "
-                    f"retrying in {round(seconds)} s ({retries}/{ARXIV_RETRIES})"
-                )
-                time.sleep(seconds)
-                continue
-            response.raise_for_status()
+                reason = f"rate limit (HTTP {response.status_code})"
+            else:
+                response.raise_for_status()
+                return response
+        except httpx.TransportError as error:
+            if retries >= ARXIV_RETRIES:
+                raise _request_error(description, retries, error) from error
+            seconds = retry_wait_seconds(None, retries)
+            reason = f"connection error ({type(error).__name__})"
         except httpx.HTTPError as error:
-            retried = f" after {retries} {'retry' if retries == 1 else 'retries'}" if retries else ""
-            raise ArxivError(
-                f"arXiv API request for {paper_id} failed{retried}: {type(error).__name__}: {error}"
-            ) from error
-        return parse_feed(response.text, paper_id)
+            raise _request_error(description, retries, error) from error
+        retries += 1
+        error_console.print(f"arXiv {reason}, retrying in {round(seconds)} s ({retries}/{ARXIV_RETRIES})")
+        time.sleep(seconds)
+
+
+def _request_error(description: str, retries: int, error: httpx.HTTPError) -> ArxivError:
+    retried = f" after {retries} {'retry' if retries == 1 else 'retries'}" if retries else ""
+    return ArxivError(f"{description} failed{retried}: {type(error).__name__}: {error}")
 
 
 def retry_wait_seconds(retry_after: str | None, retries: int) -> float:

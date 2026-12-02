@@ -294,13 +294,14 @@ api_key  = ""</code></pre>
       <dt>做什么</dt>
       <dd>
         <ol>
-          <li>向 arXiv API 请求论文信息（<code>https://export.arxiv.org/api/query?id_list=&lt;编号&gt;</code>），得到版本号与论文信息，写出 <code>out/&lt;ID&gt;.meta.json</code>。响应是 429 或 503 时等待后重试，最多重试 <code>ARXIV_RETRIES = 4</code> 次：响应带 <code>Retry-After</code> 头且是非负整数秒时，等这么多秒再加 0 到 <code>ARXIV_RETRY_AFTER_EXTRA_SECONDS = 5</code> 之间的随机秒数；否则取 <code>ARXIV_RETRY_WAIT_SECONDS = (10, 30, 60, 120)</code> 中对应的秒数，乘以 <code>ARXIV_RETRY_JITTER = (0.5, 1.5)</code> 范围内的随机系数。每次等待前在终端提示一行，秒数取整显示。加随机是为了让同时运行的几篇错开重试。arXiv 对频繁请求限流，过一会儿就恢复。其他状态码与网络错误立即报错；重试用完仍是 429 或 503 时报错，消息里写明已重试的次数。</li>
+          <li>向 arXiv API 请求论文信息（<code>https://export.arxiv.org/api/query?id_list=&lt;编号&gt;</code>），得到版本号与论文信息，写出 <code>out/&lt;ID&gt;.meta.json</code>。</li>
           <li>下载这个版本的源码包（<code>https://export.arxiv.org/e-print/&lt;ID&gt;</code>），原始字节写进 <code>build/e-print.bin</code>。</li>
           <li>按文件头判断格式并解包到 <code>src/</code>。格式可以是 tar.gz、tar、gz、单个 tex 或 PDF。tar 里的链接与设备文件不解包。</li>
           <li>判断有没有 TeX 源码。没有 TeX 源码的条件是：下载到的是 PDF（或 gz 解压后是 PDF）；全部 <code>.tex</code> 的字符数少于 1000；源码里有 <code>\includepdf</code> 时少于 5000。没有 TeX 源码时 <code>route</code> 记为 <code>"pdf"</code>，清空 <code>src/</code>，原文 PDF 写到 <code>build/original.pdf</code>：e-print 本身是 PDF 时直接用这份字节，否则下载 <code>https://export.arxiv.org/pdf/&lt;ID&gt;</code>。状态仍是 <code>ok</code>，加一条 warning 写明判定的原因。</li>
           <li><code>PAPER</code> 是本地目录时不联网，把目录内容拷进 <code>src/</code>，不写论文信息。目录里没有 TeX 源码时状态是 <code>empty</code>，<code>message</code> 提示把 PDF 文件作为 <code>PAPER</code>。</li>
           <li><code>PAPER</code> 是本地 PDF 文件时不联网，把文件拷到 <code>build/original.pdf</code>，<code>kind</code> 是 <code>local_pdf</code>，<code>route</code> 是 <code>"pdf"</code>，不写论文信息。</li>
         </ol>
+        <p>向 arXiv 的三种请求（API 查询、源码包下载、PDF 下载）使用同一套重试。响应是 429 或 503，或者请求在传输层失败（连接断开、连接被拒、超时）时，等待后重试，最多重试 <code>ARXIV_RETRIES = 4</code> 次。响应是 429 或 503 且带 <code>Retry-After</code> 头、值是非负整数秒时，等这么多秒再加 0 到 <code>ARXIV_RETRY_AFTER_EXTRA_SECONDS = 5</code> 之间的随机秒数；其他情况取 <code>ARXIV_RETRY_WAIT_SECONDS = (10, 30, 60, 120)</code> 中对应的秒数，乘以 <code>ARXIV_RETRY_JITTER = (0.5, 1.5)</code> 范围内的随机系数。每次等待前在终端提示一行，写明状态码或传输错误的类型，秒数取整显示。加随机是为了让同时运行的几篇错开重试。arXiv 对频繁请求限流，也会偶尔断开连接，过一会儿就恢复。其他状态码立即报错；重试用完仍失败时报错，消息里写明已重试的次数。</p>
         <p>任何非 <code>ok</code> 的状态都把 <code>src/</code> 清空，只保留 <code>build/e-print.bin</code> 供排查。论文信息文件 <code>out/&lt;ID&gt;.meta.json</code> 在 API 请求成功后已经写出，也保留。</p>
       </dd>
       <dt>状态</dt>
@@ -510,8 +511,8 @@ class FloatingLine(BaseModel):
       <dt>做什么</dt>
       <dd>
         <ol>
-          <li>选主文件：<code>src/</code> 里带 <code>\documentclass</code> 的 <code>.tex</code>。</li>
-          <li>用 latexpand 把 <code>\input</code> 与 <code>\include</code> 展开成单文件，有 <code>.bbl</code> 时一并内联。写在其他命令花括号参数里的 <code>\input</code>（例如 <code>\resizebox{…}{!}{\input{fig}}</code>）不展开，原样留给 TeX 在编译时读文件，每处在 manifest 里记一条 warning；裸分组与环境体里的照常展开。<p class="why"><b>理由</b>参数里的 <code>\input</code> 不展开。TeX 在执行到这条命令时才读文件；把文件内容内联进参数之后，内容按参数的方式读入，换行变成空格，依赖换行的内容（例如 pgfplots 的内联表格）读不出来，standalone 子文档的导言区也会进入主文件。这类文件里的文字不进入翻译，实际出现的都是图。</p></li>
+          <li>选主文件：候选是 <code>src/</code> 里带 <code>\documentclass</code> 的 <code>.tex</code>。源码包根目录的 <code>00README.json</code> 在 <code>sources</code> 里声明了唯一一个 <code>usage</code> 为 <code>toplevel</code> 的文件、它是 <code>src/</code> 内存在的 <code>.tex</code> 普通文件时，选它，不要求它直接含 <code>\documentclass</code>，即使没有候选也选它。否则没有候选时状态是 <code>main_not_found</code>；只有一个候选时选它；候选里只有一个带 <code>\begin{document}</code> 时选它；再看文件名为 <code>main.tex</code> 的候选是否唯一；都不满足时状态是 <code>main_ambiguous</code>。<code>00README.json</code> 不是合法 JSON 或结构不符时按后面的规则选，并在 manifest 里记一条 warning。<p class="why"><b>理由</b>有的源码包在子目录里放了整套源码的副本，同名主文件出现两次，只有作者的声明能区分。有的论文把 <code>\documentclass</code> 写在被 <code>\input</code> 的配置文件里，声明的主文件自身不带它，由展开后的单文件提供。</p></li>
+          <li>用 latexpand 把 <code>\input</code> 与 <code>\include</code> 展开成单文件，有 <code>.bbl</code> 时一并内联。写在其他命令花括号参数里的 <code>\input</code>（例如 <code>\resizebox{…}{!}{\input{fig}}</code>）不展开，原样留给 TeX 在编译时读文件，每处在 manifest 里记一条 warning；裸分组与环境体里的照常展开。例外是 <code>\abstract{…}</code> 参数里的 <code>\input</code> 照常展开，因为摘要是要翻译的文字。<p class="why"><b>理由</b>参数里的 <code>\input</code> 不展开。TeX 在执行到这条命令时才读文件；把文件内容内联进参数之后，内容按参数的方式读入，换行变成空格，依赖换行的内容（例如 pgfplots 的内联表格）读不出来，standalone 子文档的导言区也会进入主文件。这类文件里的文字不进入翻译，实际出现的都是图。</p></li>
           <li>处理注释：整行注释整行删掉；行尾注释删掉文字，只留 <code>%</code>，因为行尾的 <code>%</code> 决定换行处是否留空白。代码环境与 <code>\verb</code> 里的 <code>%</code> 是正文，不改动。</li>
           <li>前导区里取值确定的条件开关只保留生效的分支。</li>
           <li>按 <code>tongtu/preamble.py</code> 的规则改写前导区里只适用于 pdflatex 的写法，再加入 xeCJK 与中文字体设置。行距是 <code>\linespread{1.4}</code>。文档类是 acmart 时，注入块在行距之后把 <code>\ACM@origbaselinestretch</code> 设为新的 <code>\baselinestretch</code>，因为 acmart 在文末检查行距是否被改过，不一致就报错停止编译。注入块为 xelatex 下未定义的 pdfTeX 专有命令（<code>\pdfglyphtounicode</code>、<code>\pdfsuppressptexinfo</code>、<code>\DeclareUnicodeCharacter</code>）提供替身，只在命令未定义时定义，覆盖作者自带的宏包。整份文件里（正文也在内）切换到老式西里尔编码的 <code>\fontencoding{T2A}</code>（还有 <code>T2B</code>、<code>T2C</code>、<code>X2</code>）连同紧跟的 <code>\selectfont</code> 一并删掉，处理的次数在 manifest 里记一条 warning。<p class="why"><b>理由</b>这几种编码在 xelatex 下选中的是 8 位的 LH 字体，Unicode 西里尔字母在其中找不到字形，PDF 里变成空白；留在默认的 TU 编码下，OpenType 字体自带的西里尔字形可以直接使用。</p>论文加载 soul 时，注入块在 soul 加载之后把 <code>\hl</code>、<code>\ul</code>、<code>\st</code> 改用 xeCJKfntef 实现，因为 soul 逐个拆开参数里的记号，参数里有汉字时报错。注入块之外，展开结果的 <code>\documentclass</code> 之前另插入一组钩子，microtype 加载后把 <code>\DisableLigatures</code> 改为空命令，因为它在 xelatex 下报错。<code>\includegraphics</code> 可选参数里的 <code>px</code> 单位改成 <code>bp</code>，因为 xelatex 不认识 <code>px</code>。<p class="why"><b>理由</b>钩子插在 <code>\documentclass</code> 之前，因为类文件可能自己加载 microtype 并调用 <code>\DisableLigatures</code>，插在注入块里就晚了。</p>同一组钩子里还有页数保护：输出的页数超过 <code>PAGE_LIMIT = 1500</code> 时，编译日志里写一条 <code>! tongtu: the document passed 1500 pages</code> 开头的错误，编译立即结束，按编译失败进入修复会话。之后 translate 与 compile 使用的都是带这组钩子的文件，compile 的编译同样受这条保护。<p class="why"><b>理由</b>失控的分页（例如 float 与 lineno 同时加载时，比版心还高的 <code>[H]</code> 浮动体）会不断输出空白页，一直跑到编译超时，而超时不启动修复会话。</p></li>
@@ -524,7 +525,7 @@ class FloatingLine(BaseModel):
         <table>
           <tbody>
             <tr><td><span class="st ok">ok</span></td><td class="wrap">编译退出码为 0，PDF 非空，日志解析出的页数大于 0。</td></tr>
-            <tr><td><span class="st bad">main_not_found</span></td><td class="wrap">没有带 <code>\documentclass</code> 的 <code>.tex</code>。</td></tr>
+            <tr><td><span class="st bad">main_not_found</span></td><td class="wrap">没有带 <code>\documentclass</code> 的 <code>.tex</code>，<code>00README.json</code> 也没有声明可用的主文件。</td></tr>
             <tr><td><span class="st bad">main_ambiguous</span></td><td class="wrap">候选不唯一。<code>message</code> 列出全部候选。</td></tr>
             <tr><td><span class="st bad">expand_failed</span></td><td class="wrap">展开失败，修复会话之后仍然失败。</td></tr>
             <tr><td><span class="st bad">compile_failed</span></td><td class="wrap">编译不通过，修复会话之后仍然不通过；或者 latexmk 无法运行、超时。</td></tr>
@@ -571,7 +572,7 @@ class CompileReport(BaseModel):
         <ol>
           <li>判定每个 LaTeX 环境是否翻译：文内用 <code>\newtheorem</code> 一类命令定义的环境算正文，其余查 <code>tongtu/data/environments.json</code>，查不到的不翻译。</li>
           <li>把不翻译的部分逐块换成 <code>⟦BLK-n⟧</code>，原文存进 <code>blocks.json</code>。</li>
-          <li>把块里需要翻译的文字抽出来：图表的 caption 与写在前导区里的摘要，各换成 <code>⟦CAP-n⟧</code>，压成单行放在正文里，和正文一起翻译。代码块的 caption 不抽。抽出的文字里的行内公式截图 <code>\im{编号}{下沉量}{提示}</code> 整体换成一个 <code>⟦BLK-n⟧</code>（类别 math），留在 CAP 行里；正文、脚注与章节标题里的 <code>\im</code> 同样整体遮盖。<p class="why"><b>理由</b><code>\im</code> 的提示是截图在原文文字层里的字符，不排版，只供重建与识别参考；翻译它没有用处，还会让它与截图对不上，并可能破坏其中的花括号与命令。</p></li>
+          <li>把块里需要翻译的文字抽出来：图表的 caption 与写在前导区里的摘要，各换成 <code>⟦CAP-n⟧</code>，压成单行放在正文里，和正文一起翻译。前导区里的摘要有 <code>\begin{abstract}</code> 环境与 <code>\abstract{…}</code> 命令两种写法，两种写法合计只取第一个；正文里的 <code>\abstract{…}</code> 不抽。代码块的 caption 不抽。抽出的文字里的行内公式截图 <code>\im{编号}{下沉量}{提示}</code> 整体换成一个 <code>⟦BLK-n⟧</code>（类别 math），留在 CAP 行里；正文、脚注与章节标题里的 <code>\im</code> 同样整体遮盖。<p class="why"><b>理由</b><code>\im</code> 的提示是截图在原文文字层里的字符，不排版，只供重建与识别参考；翻译它没有用处，还会让它与截图对不上，并可能破坏其中的花括号与命令。</p></li>
           <li>往返自检：用 <code>blocks.json</code> 把 <code>masked.tex</code> 还原，结果必须与 <code>precompile.tex</code> 逐字符相同。</li>
         </ol>
         <table>

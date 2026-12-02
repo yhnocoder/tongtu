@@ -33,6 +33,22 @@ DOCUMENT_ENVIRONMENT = "document"
 
 ABSTRACT_ENVIRONMENT = "abstract"
 
+ABSTRACT_COMMANDS: frozenset[str] = frozenset({"abstract"})
+
+DEFINITION_COMMANDS: frozenset[str] = frozenset(
+    {
+        "def",
+        "gdef",
+        "edef",
+        "xdef",
+        "let",
+        "newcommand",
+        "renewcommand",
+        "providecommand",
+        "DeclareRobustCommand",
+    }
+)
+
 METADATA_COMMANDS: frozenset[str] = frozenset({"title", "author", "date", "affiliation", "email"})
 
 INLINE_CROP_COMMAND = "im"
@@ -305,6 +321,9 @@ class _MaskRun:
             if name == "verb":
                 position = skip_verb(self.text, after_name)
                 continue
+            if name in ABSTRACT_COMMANDS and not _follows_definition(self.text, position):
+                position = self._scan_abstract_command(after_name, slots)
+                continue
             if name != "begin":
                 position = after_name
                 continue
@@ -322,6 +341,15 @@ class _MaskRun:
                 continue
             position = after
         raise MaskError("no \\begin{document} outside comments; cannot delimit the preamble")
+
+    def _scan_abstract_command(self, after_name: int, slots: list[_CaptionSlot]) -> int:
+        group = skip_optional_arguments(self.text, after_name)
+        if group >= self.length or self.text[group] != "{":
+            return after_name
+        end = match_group(self.text, group)
+        if not slots:
+            slots.append(_CaptionSlot(start=group + 1, end=end - 1, kind=CaptionKind.ABSTRACT))
+        return end
 
     def _environment_close_start(self, environment_end: int, name: str) -> int:
         close = self.text.rfind("\\end", 0, environment_end)
@@ -606,6 +634,19 @@ def _read_caption_slot(text: str, command: str, position: int) -> tuple[_Caption
         return None, cursor
     end = match_group(text, cursor)
     return _CaptionSlot(start=cursor + 1, end=end - 1, kind=CaptionKind.CAPTION), end
+
+
+def _follows_definition(text: str, position: int) -> bool:
+    cursor = position
+    while cursor > 0 and text[cursor - 1].isspace():
+        cursor -= 1
+    if cursor > 0 and text[cursor - 1] == "*":
+        cursor -= 1
+    backslash = text.rfind("\\", 0, cursor)
+    if backslash < 0:
+        return False
+    name, end = read_control_sequence(text, backslash)
+    return end == cursor and name in DEFINITION_COMMANDS
 
 
 def _skip_comment(text: str, position: int) -> int:

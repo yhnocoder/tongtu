@@ -7,8 +7,6 @@ import tarfile
 from collections.abc import Callable
 from pathlib import Path
 
-import httpx
-
 from .. import arxiv, pipeline
 from ..artifacts.fetch import FetchKind, FetchManifest, FetchRoute, FetchStatus, PaperMeta
 from ..arxiv import PaperInput
@@ -60,13 +58,9 @@ def _fetch_remote(paper: PaperInput, paper_workdir: Workdir, meta: PaperMeta | N
             return FetchManifest(status=FetchStatus.DOWNLOAD_FAILED, message=str(error), **identity)
     write_manifest(paper_workdir.meta, meta)
     try:
-        payload = _download(url)
-    except Exception as error:
-        return FetchManifest(
-            status=FetchStatus.DOWNLOAD_FAILED,
-            message=f"source download failed: {describe_error(error)}",
-            **identity,
-        )
+        payload = _download(url, "source download")
+    except arxiv.ArxivError as error:
+        return FetchManifest(status=FetchStatus.DOWNLOAD_FAILED, message=str(error), **identity)
     if not payload:
         return FetchManifest(
             status=FetchStatus.EMPTY,
@@ -98,10 +92,10 @@ def _fetch_remote(paper: PaperInput, paper_workdir: Workdir, meta: PaperMeta | N
     if pdf is None:
         pdf_url = PDF_URL_TEMPLATE.format(paper_id=paper_id)
         try:
-            pdf = _download(pdf_url)
-        except Exception as error:
+            pdf = _download(pdf_url, f"{paper_id} has no TeX source and the PDF download")
+        except arxiv.ArxivError as error:
             manifest.status = FetchStatus.DOWNLOAD_FAILED
-            manifest.message = f"{paper_id} has no TeX source and the PDF download failed: {describe_error(error)}"
+            manifest.message = str(error)
             return manifest
         if pdf[: len(PDF_MAGIC)] != PDF_MAGIC:
             manifest.status = FetchStatus.DOWNLOAD_FAILED
@@ -162,15 +156,8 @@ def _fetch_local_pdf(source_pdf: Path, paper_workdir: Workdir) -> FetchManifest:
     return FetchManifest(status=FetchStatus.OK, payload_bytes=len(payload), **identity)
 
 
-def _download(url: str) -> bytes:
-    response = httpx.get(
-        url,
-        headers={"User-Agent": arxiv.USER_AGENT},
-        timeout=arxiv.REQUEST_TIMEOUT_SECONDS,
-        follow_redirects=True,
-    )
-    response.raise_for_status()
-    return response.content
+def _download(url: str, description: str) -> bytes:
+    return arxiv.get(url, description).content
 
 
 def _unpack_payload(payload: bytes, src: Path) -> tuple[FetchKind, list[str], list[str], bytes | None]:

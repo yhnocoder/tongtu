@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import posixpath
 import re
 import shutil
 import tempfile
@@ -15,6 +17,7 @@ from ..conditionals import strip_dead_branches
 from ..fonts import FONT_FILE_SUFFIXES, FONTS_DIR, family_files
 from ..manifests import describe_error, write_manifest
 from ..masking import (
+    ABSTRACT_COMMANDS,
     ENVIRONMENTS_TABLE_PATH,
     MaskError,
     TableEntry,
@@ -49,6 +52,10 @@ BEGIN_DOCUMENT_MARKER = rb"\begin{document}"
 END_DOCUMENT_MARKER = rb"\end{document}"
 
 MAIN_FILE_BASENAME = "main.tex"
+
+ARXIV_README_FILENAME = "00README.json"
+
+ARXIV_TOPLEVEL_USAGE = "toplevel"
 
 INPUT_MARKERS: tuple[bytes, ...] = (rb"\input{", rb"\include{")
 
@@ -197,13 +204,14 @@ def _execute(
     src = paper_workdir.src
     warnings: list[str] = []
     candidates = _scan_candidates(src, warnings)
-    if not candidates:
+    declared_main_file = _declared_main_file(src, warnings)
+    if declared_main_file is None and not candidates:
         return PrecompileManifest(
             status=PrecompileStatus.MAIN_NOT_FOUND,
             warnings=warnings,
             message="no .tex file under src/ contains \\documentclass outside comments; cannot pick a main file.",
         )
-    main_file = _select_main_file(candidates)
+    main_file = declared_main_file or _select_main_file(candidates)
     if main_file is None:
         return PrecompileManifest(
             status=PrecompileStatus.MAIN_AMBIGUOUS,
@@ -330,6 +338,41 @@ def _scan_candidates(src: Path, warnings: list[str]) -> list[tuple[str, bool]]:
         if has_document_class:
             candidates.append((relative, has_begin_document))
     return candidates
+
+
+def _declared_main_file(src: Path, warnings: list[str]) -> str | None:
+    path = src / ARXIV_README_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        declared = _toplevel_files(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        warnings.append(
+            f"cannot parse {ARXIV_README_FILENAME}, picking the main file without it: {describe_error(error)}"
+        )
+        return None
+    if len(declared) != 1:
+        return None
+    main_file = posixpath.normpath(declared[0])
+    if posixpath.isabs(main_file) or main_file.split("/")[0] == ".." or not main_file.endswith(".tex"):
+        return None
+    path = src / main_file
+    if path.is_symlink() or not path.is_file():
+        return None
+    return main_file
+
+
+def _toplevel_files(readme: str) -> list[str]:
+    document = json.loads(readme)
+    sources = document.get("sources") if isinstance(document, dict) else None
+    if not isinstance(sources, list):
+        raise ValueError('"sources" is not a list')
+    if not all(isinstance(entry, dict) for entry in sources):
+        raise ValueError('an entry of "sources" is not an object')
+    declared = [entry.get("filename") for entry in sources if entry.get("usage") == ARXIV_TOPLEVEL_USAGE]
+    if not all(isinstance(filename, str) for filename in declared):
+        raise ValueError('the "filename" of a toplevel entry is not a string')
+    return [PurePosixPath(filename).as_posix() for filename in declared]
 
 
 def _select_main_file(candidates: list[tuple[str, bool]]) -> str | None:
@@ -463,7 +506,7 @@ def argument_inputs(text: str, table: Mapping[str, TableEntry]) -> list[Argument
             position = comments.skip_code_block(text, after, table)
             continue
         if name in INPUT_COMMANDS:
-            if groups and groups[-1] is not None:
+            if groups and groups[-1] is not None and groups[-1] not in ABSTRACT_COMMANDS:
                 found.append(ArgumentInput(position, name, groups[-1], _input_target(text, after)))
             owner = None
             position = after

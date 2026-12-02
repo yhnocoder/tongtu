@@ -424,6 +424,45 @@ def test_preamble_abstract_joins_the_title_area(environments_table: Mapping[str,
         ("BLK-1", AnchorKind.METADATA, "PAR-0-0"),
         ("PAR-1-0", AnchorKind.TEXT, None),
     ]
+    spans = {unit.id: unmasked.text[unit.start : unit.end] for unit in units}
+    assert spans["CAP-0"] == "\\begin{abstract}\nShort abstract.\n\\end{abstract}"
+
+
+PREAMBLE_ABSTRACT_COMMAND_PAPER = PREAMBLE_ABSTRACT_PAPER.replace(
+    "\\begin{abstract}\nShort abstract.\n\\end{abstract}", "\\abstract {\nShort abstract.\n}"
+)
+
+
+@pytest.mark.parametrize("translations", [(), (("Short abstract.", "简短摘要。"),)], ids=["source", "translated"])
+def test_arxiv_2603_26164_preamble_abstract_command_matches_the_environment(
+    translations: tuple[tuple[str, str], ...], environments_table: Mapping[str, masking.TableEntry]
+) -> None:
+    environment, environment_units = masked_units(PREAMBLE_ABSTRACT_PAPER, environments_table, translations)
+    command, command_units = masked_units(PREAMBLE_ABSTRACT_COMMAND_PAPER, environments_table, translations)
+    assert describe(command, command_units) == describe(environment, environment_units)
+    expected = "\\abstract {简短摘要。}" if translations else "\\abstract {\nShort abstract.\n}"
+    [unit] = [unit for unit in command_units if unit.kind is AnchorKind.ABSTRACT]
+    assert command.text[unit.start : unit.end] == expected
+
+
+def test_preamble_abstract_command_with_an_optional_argument_spans_the_command(
+    environments_table: Mapping[str, masking.TableEntry],
+) -> None:
+    source = PREAMBLE_ABSTRACT_COMMAND_PAPER.replace("\\abstract {", "\\abstract[short] {")
+    unmasked, units = masked_units(source, environments_table)
+    environment, environment_units = masked_units(PREAMBLE_ABSTRACT_PAPER, environments_table)
+    assert describe(unmasked, units) == describe(environment, environment_units)
+    [unit] = [unit for unit in units if unit.kind is AnchorKind.ABSTRACT]
+    assert unmasked.text[unit.start : unit.end] == "\\abstract[short] {\nShort abstract.\n}"
+
+
+def test_abstract_command_in_the_body_stays_in_the_title_area(
+    environments_table: Mapping[str, masking.TableEntry],
+) -> None:
+    source = TITLE_PAPER.replace("\\begin{abstract}\nShort abstract.\n\\end{abstract}", "\\abstract{Short abstract.}")
+    unmasked, units = masked_units(source, environments_table)
+    environment, environment_units = masked_units(TITLE_PAPER, environments_table)
+    assert describe(unmasked, units) == describe(environment, environment_units)
 
 
 def test_document_without_maketitle_has_no_title_block(environments_table: Mapping[str, masking.TableEntry]) -> None:
